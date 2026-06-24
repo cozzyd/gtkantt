@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="104" alt="gtkantt logo">
+
 # gtkantt
 
 A small vibecoded GTK4 desktop application for creating and viewing Gantt charts.
@@ -13,12 +15,18 @@ A small vibecoded GTK4 desktop application for creating and viewing Gantt charts
 - **Task bars** with a progress fill and percentage label.
 - **Multiple dependencies** per task, drawn as elbow arrows from every
   predecessor.
+- **Selected-task details** in a panel along the bottom (assignee, start/end,
+  duration, progress, predecessors, the tasks it blocks, and notes).
 - **Editing**
   - Add / Edit / Delete tasks from the toolbar (name, assignee, start date via a
     calendar, duration, % progress, dependencies, colour, multi-line
     description).
   - Double-click a bar to edit it; hover a bar for a details tooltip.
   - Drag a bar to reschedule it; drag either edge to resize (snaps to days).
+  - Navigate tasks with the **↑/↓** keys.
+  - **Link on the chart:** select a bar, then **Ctrl+click** another to make it
+    depend on the selected one (chains with successive Ctrl+clicks);
+    **Ctrl+Shift+click** removes a link. Cycles are prevented automatically.
 - **Zoom** in/out and a "scroll to today" button.
 - **Save / Open** charts as plain-text `.gantt` files (GLib key-file format).
 - **Export** to PDF, SVG or PNG — both from the **Export…** button and headless
@@ -89,6 +97,48 @@ make clean
 The Makefile simply compiles `src/main.c` with
 `pkg-config --cflags --libs gtk4`.
 
+### Installing
+
+```sh
+sudo make install            # /usr/local by default
+make install PREFIX=~/.local # or a user-local prefix
+```
+
+This installs the `gtkantt` binary, the application icon
+(`org.gtkantt.App`, shipped as a scalable SVG plus a 48px PNG) into the hicolor
+icon theme, and an `org.gtkantt.App.desktop` launcher, then refreshes the icon
+cache. Uninstall with `make uninstall`. When run straight from the build tree
+the app still finds its icon via the bundled `assets/icons` directory.
+
+### Packaging
+
+A source tarball, an RPM spec (`gtkantt.spec`) and Debian packaging
+(`debian/`) are included.
+
+```sh
+make dist                       # -> gtkantt-1.0.0.tar.gz
+```
+
+**RPM (Fedora/RHEL/openSUSE):**
+
+```sh
+# build deps: gcc make pkgconf-pkg-config gtk4-devel desktop-file-utils
+mkdir -p ~/rpmbuild/{SOURCES,SPECS}
+cp gtkantt-1.0.0.tar.gz ~/rpmbuild/SOURCES/
+cp gtkantt.spec        ~/rpmbuild/SPECS/
+rpmbuild -ba ~/rpmbuild/SPECS/gtkantt.spec
+```
+
+**Debian/Ubuntu:**
+
+```sh
+# build deps: build-essential debhelper pkg-config libgtk-4-dev desktop-file-utils
+dpkg-buildpackage -b -us -uc      # run from the source tree
+```
+
+Both honour the standard `PREFIX`/`DESTDIR` of the Makefile and point the
+runtime icon search path at `/usr/share/icons`.
+
 ## Running
 
 ```sh
@@ -109,14 +159,17 @@ The output format is chosen from the extension (`.pdf`, `.svg`, `.png`):
 
 ## Keyboard shortcuts
 
-| Key        | Action            |
-|------------|-------------------|
-| `Insert`   | Add task          |
-| `Delete`   | Delete selected   |
-| `Ctrl+N`   | New chart         |
-| `Ctrl+O`   | Open              |
-| `Ctrl+S`   | Save              |
-| `Ctrl+E`   | Export…           |
+| Key                  | Action                                  |
+|----------------------|-----------------------------------------|
+| `↑` / `↓`            | Select previous / next task             |
+| `Insert`             | Add task                                |
+| `Delete`             | Delete selected                         |
+| `Ctrl+click`         | Link clicked task to the selected one   |
+| `Ctrl+Shift+click`   | Unlink clicked task from the selected   |
+| `Ctrl+N`             | New chart                               |
+| `Ctrl+O`             | Open                                    |
+| `Ctrl+S`             | Save                                    |
+| `Ctrl+E`             | Export…                                 |
 
 ## File format
 

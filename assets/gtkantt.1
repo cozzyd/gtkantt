@@ -1,0 +1,57 @@
+.TH GTKANTT 1 "2026-06-23" "gtkantt 0.1.0" "User Commands"
+.SH NAME
+gtkantt \- create and view Gantt charts
+.SH SYNOPSIS
+.B gtkantt
+.RI [ FILE.gantt ]
+.br
+.B gtkantt
+.B \-\-export
+.I OUT.{pdf,svg,png}
+.RB [ \-\-open
+.IR IN.gantt ]
+.SH DESCRIPTION
+.B gtkantt
+is a small GTK4 desktop application for creating and viewing Gantt charts.
+Tasks are drawn as bars on a timeline with progress, an assignee and multiple
+dependencies. Charts can be edited interactively and exported to PDF, SVG or
+PNG.
+.PP
+Run without arguments to open the graphical interface with a sample chart.
+.SH OPTIONS
+.TP
+.BI \-\-open " IN.gantt"
+Load the given chart. With
+.B \-\-export
+this is the chart to render; otherwise it is ignored.
+.TP
+.BI \-\-export " OUT"
+Render a chart to a file and exit without opening a window. The format is
+chosen from the extension of
+.IR OUT :
+.IR .pdf ", " .svg " or " .png .
+When
+.B \-\-open
+is not given, the built\-in sample chart is exported.
+.SH "INTERACTIVE USE"
+Double\-click a bar to edit a task; drag a bar to reschedule it, or drag an
+edge to resize it. Select a bar and
+.B Ctrl+click
+another to make it depend on the selected one;
+.B Ctrl+Shift+click
+removes the link. Navigate tasks with the
+.B Up
+and
+.B Down
+keys.
+.SH FILES
+Charts are saved as plain\-text GLib key files, conventionally with a
+.I .gantt
+extension.
+.SH AUTHOR
+The gtkantt contributors.
+.SH COPYRIGHT
+Copyright \(co 2026 gtkantt contributors. License GPL\-3.0\-or\-later.
+.SH "SEE ALSO"
+Project documentation in the bundled
+.IR README.md .

@@ -1,6 +1,9 @@
 /*
  * gtkantt - a small GTK4 application to create and view Gantt charts.
  *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 gtkantt contributors
+ *
  * Layout:
  *   +-----------+--------------------------+
  *   | (corner)  | ruler  (date header)     |
@@ -1489,8 +1492,19 @@ static void activate(GtkApplication *gapp, gpointer ud)
 {
     App *a = ud;
 
+    /* Make the app icon resolvable. When run from the build tree we add the
+     * bundled assets dir to the icon search path; once installed the icon lives
+     * in the standard hicolor theme and is found without this. */
+#ifdef GTKANTT_ICON_PATH
+    gtk_icon_theme_add_search_path(
+        gtk_icon_theme_get_for_display(gdk_display_get_default()),
+        GTKANTT_ICON_PATH);
+#endif
+    gtk_window_set_default_icon_name("org.gtkantt.App");
+
     GtkWidget *win = gtk_application_window_new(gapp);
     a->win = GTK_WINDOW(win);
+    gtk_window_set_icon_name(GTK_WINDOW(win), "org.gtkantt.App");
     gtk_window_set_default_size(GTK_WINDOW(win), 1040, 600);
 
     /* header bar / toolbar */
@@ -1588,6 +1602,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
     gtk_widget_set_margin_top(details, 8);
     gtk_widget_set_margin_bottom(details, 8);
     gtk_widget_set_size_request(details, -1, 116);
+    gtk_widget_set_vexpand(details, FALSE);   /* don't compete with the chart for height */
     gtk_box_append(GTK_BOX(details), a->detail_title);
     gtk_box_append(GTK_BOX(details), body_sw);
 

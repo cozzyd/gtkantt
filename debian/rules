@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+# Build gtkantt with debhelper.
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+# Point the runtime icon search path at the installed system theme.
+override_dh_auto_build:
+	dh_auto_build -- ICON_PATH=/usr/share/icons
+
+# Our Makefile uses PREFIX (defaults to /usr/local); Debian installs under /usr.
+override_dh_auto_install:
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/gtkantt PREFIX=/usr ICON_PATH=/usr/share/icons
+	# Icon cache is handled by the hicolor-icon-theme trigger, not shipped.
+	rm -f $(CURDIR)/debian/gtkantt/usr/share/icons/hicolor/icon-theme.cache
+
+override_dh_auto_test:
+	desktop-file-validate assets/org.gtkantt.App.desktop

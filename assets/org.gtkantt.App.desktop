@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=gtkantt
+GenericName=Gantt Chart Editor
+Comment=Create and view Gantt charts
+Exec=gtkantt %f
+Icon=org.gtkantt.App
+Terminal=false
+Categories=Office;ProjectManagement;GTK;
+Keywords=gantt;schedule;project;timeline;

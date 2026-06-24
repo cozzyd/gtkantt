@@ -2024,10 +2024,10 @@ static void activate(GtkApplication *gapp, gpointer ud)
     gtk_window_set_titlebar(GTK_WINDOW(win), hb);
 
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb),
-        tool_button("list-add-symbolic", "Add task (Insert)", G_CALLBACK(act_add), a));
+        tool_button("appointment-new-symbolic", "Add task (Insert)", G_CALLBACK(act_add), a));
     a->edit_btn = tool_button("document-edit-symbolic", "Edit task", G_CALLBACK(act_edit), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->edit_btn);
-    a->del_btn = tool_button("list-remove-symbolic", "Delete task (Del)", G_CALLBACK(act_delete), a);
+    a->del_btn = tool_button("edit-delete-symbolic", "Delete task (Del)", G_CALLBACK(act_delete), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->del_btn);
     a->up_btn = tool_button("go-up-symbolic", "Move task up (Ctrl+Up)", G_CALLBACK(act_move_up), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->up_btn);

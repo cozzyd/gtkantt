@@ -163,10 +163,13 @@ make flatpak                 # builds + installs net.cozzyd.Gtkantt (user scope)
 flatpak run net.cozzyd.Gtkantt
 ```
 
-The manifest is `net.cozzyd.Gtkantt.yaml` and the AppStream metainfo is
-`assets/net.cozzyd.Gtkantt.metainfo.xml`. File access goes through the desktop
-portal, so the sandbox needs no filesystem permissions — and a Flatpak install
-also gives you the window icon on Wayland for free.
+`make flatpak` builds against the installed GNOME runtime/SDK (a **system-scope**
+SDK is fine) and installs the app to your **user** scope from a local repo, so
+the SDK does not need to be duplicated into user scope and no remote signatures
+are involved. The manifest is `net.cozzyd.Gtkantt.yaml` and the AppStream
+metainfo is `assets/net.cozzyd.Gtkantt.metainfo.xml`. File access goes through
+the desktop portal, so the sandbox needs no filesystem permissions — and a
+Flatpak install also gives you the window icon on Wayland for free.
 
 ## Running
 

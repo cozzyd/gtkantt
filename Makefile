@@ -68,11 +68,19 @@ deb:
 	-mv ../$(BIN)*_$(VERSION)_* build/deb/ 2>/dev/null
 	@echo "debs:"; find build/deb -name '*.deb' -o -name '*.ddeb'
 
-# Build & install a Flatpak (needs flatpak-builder + org.gnome.{Platform,Sdk}//49).
-# First run may pull the runtime/SDK from Flathub (network required).
+# Build the Flatpak against whatever org.gnome.{Platform,Sdk}//49 is installed
+# (system or user), export it to a local repo, then install to the user scope
+# from that repo. Building at default (system) scope finds a system SDK; the
+# local --no-gpg-verify repo avoids needing the SDK in user scope or any remote
+# signatures. Needs flatpak-builder and the GNOME 49 runtime + SDK installed.
+FLATPAK_REPO = build/flatpak-repo
 flatpak: dist
-	flatpak-builder --user --force-clean --install --install-deps-from=flathub \
+	flatpak-builder --force-clean --repo=$(FLATPAK_REPO) \
 	  --state-dir=build/.flatpak-builder build/flatpak-build $(APPID).yaml
+	flatpak --user remote-add --no-gpg-verify --if-not-exists \
+	  gtkantt-local $(CURDIR)/$(FLATPAK_REPO)
+	flatpak --user install -y gtkantt-local $(APPID) || flatpak --user update -y $(APPID)
+	@echo "Installed $(APPID) (user scope). Run:  flatpak run $(APPID)"
 
 clean:
 	rm -rf $(BIN) build $(BIN)-$(VERSION).tar.gz

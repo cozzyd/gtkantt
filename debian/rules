@@ -17,4 +17,4 @@ override_dh_auto_install:
 	rm -f $(CURDIR)/debian/gtkantt/usr/share/icons/hicolor/icon-theme.cache
 
 override_dh_auto_test:
-	desktop-file-validate assets/org.gtkantt.App.desktop
+	desktop-file-validate assets/net.cozzyd.Gtkantt.desktop

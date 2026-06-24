@@ -22,7 +22,9 @@
 #include <string.h>
 #include <time.h>
 
-#define ROW_H        34      /* height of one task row                 */
+#define ROW_H_DEFAULT 34        /* default task row height (App.row_h)    */
+#define ROW_H_MIN     22
+#define ROW_H_MAX     64
 #define HEADER_H     46      /* height of the date ruler               */
 #define NAMES_W      220     /* width of the task-name sidebar         */
 #define BAR_PAD       5      /* vertical padding of a bar inside a row */
@@ -68,6 +70,7 @@ typedef struct {
     GPtrArray          *tasks;       /* of Task* */
     int                 next_id;
     double              day_width;
+    int                 row_h;
     guint32             origin_jul;  /* julian day mapped to x = 0 */
     int                 total_days;
 
@@ -330,9 +333,9 @@ static void refresh_all(App *a)
     recalc_bounds(a);
     if (!a->chart_area) return;   /* headless (CLI export) — no widgets yet */
     int w = (int)ceil(a->total_days * a->day_width);
-    int h = (int)a->tasks->len * ROW_H;
+    int h = (int)a->tasks->len * a->row_h;
     if (w < 1) w = 1;
-    if (h < ROW_H) h = ROW_H;
+    if (h < a->row_h) h = a->row_h;
 
     gtk_drawing_area_set_content_width (GTK_DRAWING_AREA(a->chart_area), w);
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a->chart_area), h);
@@ -408,7 +411,7 @@ static void draw_chart(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
     /* row separators */
     cairo_set_source_rgb(cr, 0.91, 0.91, 0.92);
     for (guint i = 1; i <= a->tasks->len; i++) {
-        double y = i * ROW_H + 0.5;
+        double y = i * a->row_h + 0.5;
         cairo_move_to(cr, 0, y);
         cairo_line_to(cr, width, y);
     }
@@ -435,9 +438,9 @@ static void draw_chart(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
             Task *p = g_ptr_array_index(a->tasks, pi);
 
             double xp = x_for_jul(a, task_end_jul(p) + 1);
-            double yp = pi * ROW_H + ROW_H / 2.0;
+            double yp = pi * a->row_h + a->row_h / 2.0;
             double xs = x_for_jul(a, task_start_jul(t));
-            double ys = i * ROW_H + ROW_H / 2.0;
+            double ys = i * a->row_h + a->row_h / 2.0;
 
             /* A task should start only after the tasks it depends on finish.
              * If it starts on or before a predecessor's last day, the schedule
@@ -469,8 +472,8 @@ static void draw_chart(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
         Task *t = g_ptr_array_index(a->tasks, i);
         double x0 = x_for_jul(a, task_start_jul(t));
         double w  = t->duration * a->day_width;
-        double y  = i * ROW_H + BAR_PAD;
-        double h  = ROW_H - 2 * BAR_PAD;
+        double y  = i * a->row_h + BAR_PAD;
+        double h  = a->row_h - 2 * BAR_PAD;
         GdkRGBA c = t->color;
 
         rrect(cr, x0, y, w, h, 5);
@@ -583,22 +586,22 @@ static void draw_names(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
 
     for (guint i = 0; i < a->tasks->len; i++) {
         Task *t = g_ptr_array_index(a->tasks, i);
-        double y = i * ROW_H;
+        double y = i * a->row_h;
 
         if (t == a->selected) {
             cairo_set_source_rgba(cr, 0.13, 0.42, 0.86, 0.12);
-            cairo_rectangle(cr, 0, y, width, ROW_H);
+            cairo_rectangle(cr, 0, y, width, a->row_h);
             cairo_fill(cr);
         }
         /* color chip */
         cairo_set_source_rgba(cr, t->color.red, t->color.green, t->color.blue, 1.0);
-        rrect(cr, 8, y + ROW_H / 2 - 5, 10, 10, 2);
+        rrect(cr, 8, y + a->row_h / 2 - 5, 10, 10, 2);
         cairo_fill(cr);
 
         cairo_set_source_rgb(cr, 0.13, 0.13, 0.16);
         cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 12);
-        cairo_move_to(cr, 26, y + 15);
+        cairo_move_to(cr, 26, y + a->row_h / 2.0 - 2);
         cairo_show_text(cr, t->name);
 
         char buf[128];
@@ -613,13 +616,13 @@ static void draw_names(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
         cairo_set_source_rgb(cr, 0.5, 0.52, 0.56);
         cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
         cairo_set_font_size(cr, 10);
-        cairo_move_to(cr, 26, y + 28);
+        cairo_move_to(cr, 26, y + a->row_h / 2.0 + 11);
         cairo_show_text(cr, buf);
 
         cairo_set_source_rgb(cr, 0.91, 0.91, 0.92);
         cairo_set_line_width(cr, 1.0);
-        cairo_move_to(cr, 0, y + ROW_H + 0.5);
-        cairo_line_to(cr, width, y + ROW_H + 0.5);
+        cairo_move_to(cr, 0, y + a->row_h + 0.5);
+        cairo_line_to(cr, width, y + a->row_h + 0.5);
         cairo_stroke(cr);
     }
 
@@ -637,9 +640,9 @@ static void draw_names(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
 static void document_size(App *a, double *w, double *h, double *cw, double *ch)
 {
     double chart_w = ceil(a->total_days * a->day_width);
-    double chart_h = (double)a->tasks->len * ROW_H;
+    double chart_h = (double)a->tasks->len * a->row_h;
     if (chart_w < 1)      chart_w = 1;
-    if (chart_h < ROW_H)  chart_h = ROW_H;
+    if (chart_h < a->row_h)  chart_h = a->row_h;
     *cw = chart_w;
     *ch = chart_h;
     *w  = NAMES_W + chart_w;
@@ -833,6 +836,14 @@ static void on_editor_cancel(GtkButton *b, gpointer ud)
     gtk_window_destroy(e->dlg);
 }
 
+static gboolean on_editor_key(GtkEventControllerKey *c, guint keyval, guint code,
+                              GdkModifierType state, gpointer ud)
+{
+    (void)c; (void)code; (void)state;
+    if (keyval == GDK_KEY_Escape) { on_editor_cancel(NULL, ud); return TRUE; }
+    return FALSE;
+}
+
 static GtkWidget *form_row(GtkWidget *grid, int row, const char *label, GtkWidget *field)
 {
     GtkWidget *l = gtk_label_new(label);
@@ -1021,6 +1032,10 @@ static void open_editor(App *a, Task *task)
     g_signal_connect(cancel, "clicked", G_CALLBACK(on_editor_cancel), e);
     g_signal_connect(ok, "clicked", G_CALLBACK(on_editor_ok), e);
     gtk_window_set_default_widget(GTK_WINDOW(dlg), ok);   /* Enter confirms */
+
+    GtkEventController *kc = gtk_event_controller_key_new();   /* Escape cancels */
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(on_editor_key), e);
+    gtk_widget_add_controller(dlg, kc);
 
     gtk_window_present(GTK_WINDOW(dlg));
     gtk_widget_grab_focus(e->name_entry);
@@ -1486,7 +1501,7 @@ static void act_zoom_out(GtkButton *b, gpointer ud) { (void)b; App *a = ud; set_
 static void help_section(GtkGrid *g, int *row, const char *title)
 {
     GtkWidget *h = gtk_label_new(NULL);
-    char *m = g_strdup_printf("<b>%s</b>", title);
+    char *m = g_markup_printf_escaped("<b>%s</b>", title);
     gtk_label_set_markup(GTK_LABEL(h), m);
     g_free(m);
     gtk_widget_set_halign(h, GTK_ALIGN_START);
@@ -1497,7 +1512,7 @@ static void help_section(GtkGrid *g, int *row, const char *title)
 static void help_row(GtkGrid *g, int *row, const char *keys, const char *desc)
 {
     GtkWidget *k = gtk_label_new(NULL);
-    char *m = g_strdup_printf("<tt>%s</tt>", keys);
+    char *m = g_markup_printf_escaped("<tt>%s</tt>", keys);
     gtk_label_set_markup(GTK_LABEL(k), m);
     g_free(m);
     gtk_widget_set_halign(k, GTK_ALIGN_END);
@@ -1544,7 +1559,8 @@ static void act_help(GtkButton *b, gpointer ud)
     help_row(G, &row, "Ctrl+\xE2\x86\x91 / Ctrl+\xE2\x86\x93",  "Move task up / down");
     help_row(G, &row, "Insert",                                "Add task");
     help_row(G, &row, "Delete",                                "Delete selected task");
-    help_row(G, &row, "double-click",                          "Edit task");
+    help_row(G, &row, "Enter / Space",                         "Edit selected task");
+    help_row(G, &row, "double-click",                          "Edit task (bar or sidebar)");
 
     help_section(G, &row, "Edit selected task");
     help_row(G, &row, "\xE2\x86\x90 / \xE2\x86\x92",                       "Move earlier / later (1 day)");
@@ -1556,7 +1572,9 @@ static void act_help(GtkButton *b, gpointer ud)
     help_row(G, &row, "Ctrl+Shift+click",  "Unlink clicked task from the selected");
 
     help_section(G, &row, "View");
-    help_row(G, &row, "+ / -",     "Zoom in / out");
+    help_row(G, &row, "+ / -",            "Zoom in / out");
+    help_row(G, &row, "Ctrl+scroll",      "Zoom in / out");
+    help_row(G, &row, "Ctrl+Shift+scroll", "Row height");
 
     help_section(G, &row, "File & edit");
     help_row(G, &row, "Ctrl+N",                "New chart");
@@ -1587,7 +1605,7 @@ static void act_help(GtkButton *b, gpointer ud)
 /* returns task at (x,y) and, via *mode, whether the cursor is on an edge */
 static Task *hit_test(App *a, double x, double y, int *mode)
 {
-    int row = (int)(y / ROW_H);
+    int row = (int)(y / a->row_h);
     if (row < 0 || row >= (int)a->tasks->len) { *mode = 0; return NULL; }
     Task *t = g_ptr_array_index(a->tasks, row);
     double x0 = x_for_jul(a, task_start_jul(t));
@@ -1646,11 +1664,11 @@ static gboolean on_query_tooltip(GtkWidget *w, int x, int y, gboolean kbd,
 static void ensure_row_visible(App *a, int row)
 {
     GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(a->chart_sw);
-    double y = row * ROW_H;
+    double y = row * a->row_h;
     double page = gtk_adjustment_get_page_size(v);
     double val = gtk_adjustment_get_value(v);
     if (y < val)                 gtk_adjustment_set_value(v, y);
-    else if (y + ROW_H > val + page) gtk_adjustment_set_value(v, y + ROW_H - page);
+    else if (y + a->row_h > val + page) gtk_adjustment_set_value(v, y + a->row_h - page);
 }
 
 /* Move the selection up/down the task list (delta = -1 or +1). */
@@ -1727,9 +1745,44 @@ static void adjust_progress(App *a, int delta)
     refresh_all(a);
 }
 
+/* Click in the name sidebar: select that row's task; double-click edits it. */
+static void on_names_pressed(GtkGestureClick *g, int n_press, double x, double y, gpointer ud)
+{
+    (void)g; (void)x;
+    App *a = ud;
+    gtk_widget_grab_focus(a->chart_area);
+    int row = (int)(y / a->row_h);
+    if (row < 0 || row >= (int)a->tasks->len) return;
+    Task *t = g_ptr_array_index(a->tasks, row);
+    a->selected = t;
+    update_sensitivity(a);
+    gtk_widget_queue_draw(a->chart_area);
+    gtk_widget_queue_draw(a->names_area);
+    update_details(a);
+    if (n_press == 2) open_editor(a, t);
+}
+
+/* Ctrl+scroll zooms the timeline; plain scroll falls through to panning. */
+static gboolean on_scroll(GtkEventControllerScroll *c, double dx, double dy, gpointer ud)
+{
+    (void)dx;
+    App *a = ud;
+    GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(c));
+    GdkModifierType st = ev ? gdk_event_get_modifier_state(ev) : 0;
+    if (!(st & GDK_CONTROL_MASK) || dy == 0) return FALSE;
+    if (st & GDK_SHIFT_MASK) {                 /* Ctrl+Shift+scroll: row height */
+        int nh = CLAMP(a->row_h + (dy < 0 ? 4 : -4), ROW_H_MIN, ROW_H_MAX);
+        if (nh != a->row_h) { a->row_h = nh; refresh_all(a); }
+    } else {                                   /* Ctrl+scroll: time zoom */
+        set_zoom(a, dy < 0 ? a->day_width * 1.3 : a->day_width / 1.3);
+    }
+    return TRUE;
+}
+
 static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpointer ud)
 {
     App *a = ud;
+    gtk_widget_grab_focus(a->chart_area);
     GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
     GdkModifierType state = ev ? gdk_event_get_modifier_state(ev)
                                : gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
@@ -1739,7 +1792,7 @@ static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpoi
     int mode;
     Task *t = hit_test(a, x, y, &mode);
     if (!t) {
-        int row = (int)(y / ROW_H);
+        int row = (int)(y / a->row_h);
         t = (row >= 0 && row < (int)a->tasks->len) ? g_ptr_array_index(a->tasks, row) : NULL;
     }
 
@@ -1856,6 +1909,12 @@ static gboolean on_key(GtkEventControllerKey *c, guint keyval, guint code,
     if (ctrl && (keyval == GDK_KEY_z || keyval == GDK_KEY_Z)) { shift ? act_redo(NULL, a) : act_undo(NULL, a); return TRUE; }
     if (ctrl && (keyval == GDK_KEY_y || keyval == GDK_KEY_Y)) { act_redo(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_F1) { act_help(NULL, a); return TRUE; }
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_space) {
+        /* If the user has tabbed to a button, let it activate normally. */
+        if (GTK_IS_BUTTON(gtk_window_get_focus(a->win))) return FALSE;
+        if (a->selected) open_editor(a, a->selected);
+        return TRUE;
+    }
     if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_BackSpace) { act_delete(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Insert) { act_add(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { ctrl ? move_selected(a, -1) : select_relative(a, -1); return TRUE; }
@@ -1928,6 +1987,7 @@ static GtkWidget *tool_button(const char *icon, const char *tip,
 {
     GtkWidget *b = gtk_button_new_from_icon_name(icon);
     gtk_widget_set_tooltip_text(b, tip);
+    gtk_widget_set_focus_on_click(b, FALSE);   /* clicking a tool keeps focus on the canvas */
     g_signal_connect(b, "clicked", cb, a);
     return b;
 }
@@ -1952,11 +2012,11 @@ static void activate(GtkApplication *gapp, gpointer ud)
         gtk_icon_theme_get_for_display(gdk_display_get_default()),
         GTKANTT_ICON_PATH);
 #endif
-    gtk_window_set_default_icon_name("org.gtkantt.App");
+    gtk_window_set_default_icon_name("net.cozzyd.Gtkantt");
 
     GtkWidget *win = gtk_application_window_new(gapp);
     a->win = GTK_WINDOW(win);
-    gtk_window_set_icon_name(GTK_WINDOW(win), "org.gtkantt.App");
+    gtk_window_set_icon_name(GTK_WINDOW(win), "net.cozzyd.Gtkantt");
     gtk_window_set_default_size(GTK_WINDOW(win), 1040, 600);
 
     /* header bar / toolbar */
@@ -1993,6 +2053,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
 
     GtkWidget *export_btn = gtk_button_new_with_label("Export…");
     gtk_widget_set_tooltip_text(export_btn, "Export to PDF, SVG or PNG (Ctrl+E)");
+    gtk_widget_set_focus_on_click(export_btn, FALSE);
     g_signal_connect(export_btn, "clicked", G_CALLBACK(act_export), a);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), export_btn);
 
@@ -2007,6 +2068,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
 
     /* drawing areas */
     a->chart_area = gtk_drawing_area_new();
+    gtk_widget_set_focusable(a->chart_area, TRUE);   /* hold focus here, not on a button */
     a->ruler_area = gtk_drawing_area_new();
     a->names_area = gtk_drawing_area_new();
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(a->chart_area), draw_chart, a, NULL);
@@ -2082,6 +2144,15 @@ static void activate(GtkApplication *gapp, gpointer ud)
     g_signal_connect(click, "pressed", G_CALLBACK(on_pressed), a);
     gtk_widget_add_controller(a->chart_area, GTK_EVENT_CONTROLLER(click));
 
+    GtkGesture *nclick = gtk_gesture_click_new();
+    g_signal_connect(nclick, "pressed", G_CALLBACK(on_names_pressed), a);
+    gtk_widget_add_controller(a->names_area, GTK_EVENT_CONTROLLER(nclick));
+
+    GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll", G_CALLBACK(on_scroll), a);
+    gtk_widget_add_controller(GTK_WIDGET(a->chart_sw), scroll);
+
     GtkGesture *drag = gtk_gesture_drag_new();
     g_signal_connect(drag, "drag-begin",  G_CALLBACK(on_drag_begin),  a);
     g_signal_connect(drag, "drag-update", G_CALLBACK(on_drag_update), a);
@@ -2101,6 +2172,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
     refresh_all(a);
     scroll_to_jul(a, today_jul());
     gtk_window_present(GTK_WINDOW(win));
+    gtk_widget_grab_focus(a->chart_area);
 }
 
 static void app_shutdown(GApplication *gapp, gpointer ud)
@@ -2123,6 +2195,7 @@ int main(int argc, char **argv)
     a.last_op = -1;
     a.next_id = 1;
     a.day_width = 18.0;
+    a.row_h = ROW_H_DEFAULT;
     a.selected = NULL;
 
     /* Headless batch export:  gtkantt --export OUT.{pdf,svg,png} [--open IN.gantt] */
@@ -2130,6 +2203,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--export") && i + 1 < argc) export_path = argv[++i];
         else if (!strcmp(argv[i], "--open") && i + 1 < argc) in_path = argv[++i];
+        else if (!strcmp(argv[i], "--row-height") && i + 1 < argc) { int rh = atoi(argv[++i]); a.row_h = CLAMP(rh, ROW_H_MIN, ROW_H_MAX); }
+        else if (!strcmp(argv[i], "--day-width")  && i + 1 < argc) { double dw = atof(argv[++i]); a.day_width = CLAMP(dw, MIN_DAY_W, MAX_DAY_W); }
     }
     if (export_path) {
         if (in_path) {
@@ -2156,7 +2231,7 @@ int main(int argc, char **argv)
     }
 
     load_sample(&a);
-    a.app = gtk_application_new("org.gtkantt.App", G_APPLICATION_DEFAULT_FLAGS);
+    a.app = gtk_application_new("net.cozzyd.Gtkantt", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(a.app, "activate", G_CALLBACK(activate), &a);
     g_signal_connect(a.app, "shutdown", G_CALLBACK(app_shutdown), &a);
     int status = g_application_run(G_APPLICATION(a.app), argc, argv);

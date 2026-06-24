@@ -113,10 +113,16 @@ make install PREFIX=~/.local # or a user-local prefix
 ```
 
 This installs the `gtkantt` binary, the application icon
-(`org.gtkantt.App`, shipped as a scalable SVG plus a 48px PNG) into the hicolor
-icon theme, and an `org.gtkantt.App.desktop` launcher, then refreshes the icon
-cache. Uninstall with `make uninstall`. When run straight from the build tree
-the app still finds its icon via the bundled `assets/icons` directory.
+(`net.cozzyd.Gtkantt`, shipped as a scalable SVG plus a 48px PNG) into the hicolor
+icon theme, and an `net.cozzyd.Gtkantt.desktop` launcher, then refreshes the icon
+cache. Uninstall with `make uninstall`.
+
+**Window icon.** On **Wayland** the compositor resolves a window's icon from the
+installed `.desktop` file (matched by the application ID, `net.cozzyd.Gtkantt`),
+so the icon only appears once the app is installed somewhere the session can see
+it — a user-local `make install PREFIX=~/.local` is enough, no root required. On
+**X11** the app also picks up its icon from the bundled `assets/icons` directory
+when run straight from the build tree.
 
 ### Packaging
 
@@ -165,16 +171,26 @@ The output format is chosen from the extension (`.pdf`, `.svg`, `.png`):
 ./gtkantt --open plan.gantt --export plan.png
 ```
 
+The export geometry can be tuned with `--row-height N` (22–64) and
+`--day-width N`, handy for nicer screenshots:
+
+```sh
+./gtkantt --open plan.gantt --row-height 48 --day-width 28 --export plan.png
+```
+
 ## Keyboard shortcuts
 
 | Key                  | Action                                  |
 |----------------------|-----------------------------------------|
 | `↑` / `↓`            | Select previous / next task             |
+| `Enter` / `Space`    | Edit selected task                      |
+| double-click         | Edit task (bar or sidebar)              |
 | `Ctrl+↑` / `Ctrl+↓`  | Move selected task up / down (reorder)  |
 | `←` / `→`            | Move selected task earlier / later (1 day) |
 | `Shift+←` / `Shift+→`| Shorten / lengthen selected task (1 day) |
 | `PgUp` / `PgDn`      | Increase / decrease progress (5%)       |
-| `+` / `-`            | Zoom in / out                           |
+| `+` / `-` or `Ctrl+scroll` | Zoom in / out                     |
+| `Ctrl+Shift+scroll`  | Adjust task row height                  |
 | `Insert`             | Add task                                |
 | `Delete`             | Delete selected                         |
 | `Ctrl+click`         | Link clicked task to the selected one   |

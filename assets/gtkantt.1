@@ -33,9 +33,20 @@ chosen from the extension of
 When
 .B \-\-open
 is not given, the built\-in sample chart is exported.
+.TP
+.BI \-\-row\-height " N"
+Task row height in pixels for the export (22\(en64).
+.TP
+.BI \-\-day\-width " N"
+Day-column width in pixels for the export.
 .SH "INTERACTIVE USE"
-Double\-click a bar to edit a task; drag a bar to reschedule it, or drag an
-edge to resize it. Select a bar and
+Double\-click a bar, or a row in the name sidebar, to edit a task;
+.B Enter
+or
+.B Space
+edits the selected task and
+.B Escape
+cancels the editor. Drag a bar to reschedule it, or drag an edge to resize it. Select a bar and
 .B Ctrl+click
 another to make it depend on the selected one;
 .B Ctrl+Shift+click
@@ -63,7 +74,11 @@ adjust its progress.
 .B +
 and
 .B \-
-zoom the timeline.
+(or
+.BR Ctrl+scroll )
+zoom the timeline, and
+.B Ctrl+Shift+scroll
+adjusts the row height.
 .B Ctrl+Z
 and
 .B Ctrl+Y

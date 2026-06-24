@@ -35,15 +35,15 @@ PDF, SVG or PNG.
 rm -f %{buildroot}%{_datadir}/icons/hicolor/icon-theme.cache
 
 %check
-desktop-file-validate %{buildroot}%{_datadir}/applications/org.gtkantt.App.desktop
+desktop-file-validate %{buildroot}%{_datadir}/applications/net.cozzyd.Gtkantt.desktop
 
 %files
 %license LICENSE
 %doc README.md
 %{_bindir}/gtkantt
-%{_datadir}/applications/org.gtkantt.App.desktop
-%{_datadir}/icons/hicolor/scalable/apps/org.gtkantt.App.svg
-%{_datadir}/icons/hicolor/48x48/apps/org.gtkantt.App.png
+%{_datadir}/applications/net.cozzyd.Gtkantt.desktop
+%{_datadir}/icons/hicolor/scalable/apps/net.cozzyd.Gtkantt.svg
+%{_datadir}/icons/hicolor/48x48/apps/net.cozzyd.Gtkantt.png
 %{_mandir}/man1/gtkantt.1*
 
 %changelog

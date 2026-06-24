@@ -16,7 +16,7 @@ SRC  = src/main.c
 
 PREFIX  ?= /usr/local
 DESTDIR ?=
-APPID    = org.gtkantt.App
+APPID    = net.cozzyd.Gtkantt
 
 $(BIN): $(SRC)  Makefile
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)

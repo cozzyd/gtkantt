@@ -2034,6 +2034,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
     a->down_btn = tool_button("go-down-symbolic", "Move task down (Ctrl+Down)", G_CALLBACK(act_move_down), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->down_btn);
     a->undo_btn = tool_button("edit-undo-symbolic", "Undo (Ctrl+Z)", G_CALLBACK(act_undo), a);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->undo_btn);
     a->redo_btn = tool_button("edit-redo-symbolic", "Redo (Ctrl+Y)", G_CALLBACK(act_redo), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->redo_btn);

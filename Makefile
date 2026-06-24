@@ -33,6 +33,8 @@ install: $(BIN)
 	install -Dm644 assets/$(APPID).desktop \
 	  $(DESTDIR)$(PREFIX)/share/applications/$(APPID).desktop
 	install -Dm644 assets/gtkantt.1 $(DESTDIR)$(PREFIX)/share/man/man1/gtkantt.1
+	install -Dm644 assets/$(APPID).metainfo.xml \
+	  $(DESTDIR)$(PREFIX)/share/metainfo/$(APPID).metainfo.xml
 	-gtk-update-icon-cache -qtf $(DESTDIR)$(PREFIX)/share/icons/hicolor 2>/dev/null || true
 
 uninstall:
@@ -41,12 +43,38 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/48x48/apps/$(APPID).png
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/$(APPID).desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/man/man1/gtkantt.1
+	rm -f $(DESTDIR)$(PREFIX)/share/metainfo/$(APPID).metainfo.xml
 
-dist: clean
+dist:
 	tar --transform 's,^,$(BIN)-$(VERSION)/,' -czf $(BIN)-$(VERSION).tar.gz \
-	  src Makefile README.md LICENSE assets debian gtkantt.spec
+	  src Makefile README.md LICENSE assets debian gtkantt.spec $(APPID).yaml
+
+# Build a binary + source RPM into a self-contained build/rpm tree
+# (does not touch ~/rpmbuild). Needs: rpm-build and the build deps from the spec.
+RPMTOP = $(CURDIR)/build/rpm
+
+rpm: dist
+	mkdir -p $(RPMTOP)/SOURCES $(RPMTOP)/SPECS
+	cp $(BIN)-$(VERSION).tar.gz $(RPMTOP)/SOURCES/
+	cp $(BIN).spec $(RPMTOP)/SPECS/
+	rpmbuild --define "_topdir $(RPMTOP)" -ba $(RPMTOP)/SPECS/$(BIN).spec
+	@echo "RPMs:"; find $(RPMTOP)/RPMS $(RPMTOP)/SRPMS -name '*.rpm'
+
+# Build a .deb (Debian/Ubuntu only; needs dpkg-dev + debhelper). dpkg-buildpackage
+# drops its artifacts in the parent dir; collect them under build/deb.
+deb:
+	dpkg-buildpackage -b -us -uc
+	mkdir -p build/deb
+	-mv ../$(BIN)*_$(VERSION)_* build/deb/ 2>/dev/null
+	@echo "debs:"; find build/deb -name '*.deb' -o -name '*.ddeb'
+
+# Build & install a Flatpak (needs flatpak-builder + org.gnome.{Platform,Sdk}//49).
+# First run may pull the runtime/SDK from Flathub (network required).
+flatpak: dist
+	flatpak-builder --user --force-clean --install --install-deps-from=flathub \
+	  --state-dir=build/.flatpak-builder build/flatpak-build $(APPID).yaml
 
 clean:
-	rm -f $(BIN)
+	rm -rf $(BIN) build $(BIN)-$(VERSION).tar.gz
 
-.PHONY: run install uninstall dist clean
+.PHONY: run install uninstall dist rpm deb flatpak clean

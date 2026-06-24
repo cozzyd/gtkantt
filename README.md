@@ -136,22 +136,37 @@ make dist                       # -> gtkantt-0.1.0.tar.gz
 **RPM (Fedora/RHEL/openSUSE):**
 
 ```sh
-# build deps: gcc make pkgconf-pkg-config gtk4-devel desktop-file-utils
-mkdir -p ~/rpmbuild/{SOURCES,SPECS}
-cp gtkantt-0.1.0.tar.gz ~/rpmbuild/SOURCES/
-cp gtkantt.spec        ~/rpmbuild/SPECS/
-rpmbuild -ba ~/rpmbuild/SPECS/gtkantt.spec
+# build deps: gcc make pkgconf-pkg-config gtk4-devel desktop-file-utils rpm-build
+make rpm        # builds into ./build/rpm/RPMS/ (and SRPMS/)
 ```
+
+`make rpm` is self-contained — it uses a local `build/rpm` tree and does not
+touch `~/rpmbuild`.
 
 **Debian/Ubuntu:**
 
 ```sh
 # build deps: build-essential debhelper pkg-config libgtk-4-dev desktop-file-utils
-dpkg-buildpackage -b -us -uc      # run from the source tree
+make deb         # wraps dpkg-buildpackage, collects artifacts in ./build/deb/
 ```
 
 Both honour the standard `PREFIX`/`DESTDIR` of the Makefile and point the
 runtime icon search path at `/usr/share/icons`.
+
+**Flatpak:**
+
+```sh
+# needs flatpak-builder and the GNOME 49 runtime + SDK
+flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install flathub org.gnome.Platform//49 org.gnome.Sdk//49
+make flatpak                 # builds + installs net.cozzyd.Gtkantt (user scope)
+flatpak run net.cozzyd.Gtkantt
+```
+
+The manifest is `net.cozzyd.Gtkantt.yaml` and the AppStream metainfo is
+`assets/net.cozzyd.Gtkantt.metainfo.xml`. File access goes through the desktop
+portal, so the sandbox needs no filesystem permissions — and a Flatpak install
+also gives you the window icon on Wayland for free.
 
 ## Running
 

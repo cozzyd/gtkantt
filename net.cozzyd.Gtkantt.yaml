@@ -1,0 +1,38 @@
+# Flatpak manifest for gtkantt.
+#
+# Build & install locally:
+#   make dist        # produces the source tarball this manifest consumes
+#   flatpak-builder --user --install --force-clean build/flatpak-build \
+#       net.cozzyd.Gtkantt.yaml
+#   # or simply:  make flatpak
+#
+# Needs the GNOME runtime + SDK:
+#   flatpak install flathub org.gnome.Platform//49 org.gnome.Sdk//49
+#
+# For a Flathub submission, replace the `archive`/`path` source below with a
+# tagged `git` or release `archive` URL.
+id: net.cozzyd.Gtkantt
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+command: gtkantt
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # File open/save/export go through the desktop portal, so no filesystem
+  # permission is needed.
+
+cleanup:
+  - /share/man
+
+modules:
+  - name: gtkantt
+    buildsystem: simple
+    build-commands:
+      - make
+      - make install PREFIX=/app ICON_PATH=/app/share/icons
+    sources:
+      - type: archive
+        path: gtkantt-0.1.0.tar.gz

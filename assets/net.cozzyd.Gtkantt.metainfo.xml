@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>net.cozzyd.Gtkantt</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>gtkantt</name>
+  <summary>Create and view Gantt charts</summary>
+  <description>
+    <p>
+      gtkantt is a small GTK4 desktop application for creating and viewing
+      Gantt charts. Tasks are drawn as bars on a timeline with progress, an
+      assignee and multiple dependencies; charts can be edited interactively
+      and exported to PDF, SVG or PNG.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Drag to reschedule tasks or resize them on the timeline</li>
+      <li>Multiple dependencies per task, with causality conflicts shown in red</li>
+      <li>Undo/redo and a keyboard-driven workflow</li>
+      <li>Export to PDF, SVG or PNG (also from the command line)</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">net.cozzyd.Gtkantt.desktop</launchable>
+  <url type="homepage">https://github.com/cozzyd/gtkantt</url>
+  <developer id="net.cozzyd">
+    <name>gtkantt developers</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/cozzyd/gtkantt/main/docs/screenshot.png</image>
+      <caption>A project schedule with task bars, dependencies and the details panel</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.1.0" date="2026-06-23">
+      <description>
+        <p>Initial release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

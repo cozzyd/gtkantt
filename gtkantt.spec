@@ -44,6 +44,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/net.cozzyd.Gtkantt.de
 %{_datadir}/applications/net.cozzyd.Gtkantt.desktop
 %{_datadir}/icons/hicolor/scalable/apps/net.cozzyd.Gtkantt.svg
 %{_datadir}/icons/hicolor/48x48/apps/net.cozzyd.Gtkantt.png
+%{_datadir}/metainfo/net.cozzyd.Gtkantt.metainfo.xml
 %{_mandir}/man1/gtkantt.1*
 
 %changelog

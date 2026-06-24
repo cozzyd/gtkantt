@@ -2,7 +2,7 @@
 
 # gtkantt
 
-A small vibecoded GTK4 desktop application for creating and viewing Gantt charts.
+A small vibecoded (Claude) GTK4 desktop application for creating and viewing Gantt charts.
 
 ![screenshot](docs/screenshot.png)
 
@@ -116,7 +116,7 @@ A source tarball, an RPM spec (`gtkantt.spec`) and Debian packaging
 (`debian/`) are included.
 
 ```sh
-make dist                       # -> gtkantt-1.0.0.tar.gz
+make dist                       # -> gtkantt-0.1.0.tar.gz
 ```
 
 **RPM (Fedora/RHEL/openSUSE):**
@@ -124,7 +124,7 @@ make dist                       # -> gtkantt-1.0.0.tar.gz
 ```sh
 # build deps: gcc make pkgconf-pkg-config gtk4-devel desktop-file-utils
 mkdir -p ~/rpmbuild/{SOURCES,SPECS}
-cp gtkantt-1.0.0.tar.gz ~/rpmbuild/SOURCES/
+cp gtkantt-0.1.0.tar.gz ~/rpmbuild/SOURCES/
 cp gtkantt.spec        ~/rpmbuild/SPECS/
 rpmbuild -ba ~/rpmbuild/SPECS/gtkantt.spec
 ```

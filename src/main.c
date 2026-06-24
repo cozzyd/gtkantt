@@ -51,8 +51,12 @@ typedef struct {
     GtkScrolledWindow  *chart_sw;
     GtkWidget          *edit_btn;
     GtkWidget          *del_btn;
+    GtkWidget          *up_btn;
+    GtkWidget          *down_btn;
     GtkWidget          *detail_title;
     GtkWidget          *detail_body;
+    int                 editor_w;   /* last editor size this session (0 = unset) */
+    int                 editor_h;
 
     GPtrArray          *tasks;       /* of Task* */
     int                 next_id;
@@ -155,6 +159,25 @@ static gboolean dep_reaches(App *a, int from_id, int target_id)
     return FALSE;
 }
 
+/* Count the predecessors `t` starts on or before (a causality break). When
+ * `names` is given, append their markup-escaped names for display. */
+static int task_conflicts(App *a, const Task *t, GString *names)
+{
+    int n = 0;
+    for (guint k = 0; k < t->deps->len; k++) {
+        Task *p = task_get(a, g_array_index(t->deps, int, k));
+        if (p && task_start_jul(t) <= task_end_jul(p)) {
+            if (names) {
+                char *pn = g_markup_escape_text(p->name, -1);
+                g_string_append_printf(names, "%s%s", n ? ", " : "", pn);
+                g_free(pn);
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
 static double x_for_jul(App *a, guint32 jul)
 {
     return ((double)jul - (double)a->origin_jul) * a->day_width;
@@ -189,8 +212,14 @@ static void update_title(App *a)
 
 static void update_sensitivity(App *a)
 {
-    gtk_widget_set_sensitive(a->edit_btn, a->selected != NULL);
-    gtk_widget_set_sensitive(a->del_btn,  a->selected != NULL);
+    gboolean has = a->selected != NULL;
+    gtk_widget_set_sensitive(a->edit_btn, has);
+    gtk_widget_set_sensitive(a->del_btn,  has);
+    if (a->up_btn) {
+        int idx = has ? task_index_by_id(a, a->selected->id) : -1;
+        gtk_widget_set_sensitive(a->up_btn,   idx > 0);
+        gtk_widget_set_sensitive(a->down_btn, idx >= 0 && idx < (int)a->tasks->len - 1);
+    }
 }
 
 /* Refresh the bottom details panel from the current selection. */
@@ -268,6 +297,16 @@ static void update_details(App *a)
         g_string_append_printf(s, "\n<b>Notes:</b> %s", de);
         g_free(de);
     }
+
+    GString *cf = g_string_new(NULL);
+    int nc = task_conflicts(a, t, cf);
+    if (nc) {
+        g_string_append_printf(s,
+            "\n<span foreground='#d12f2f' weight='bold'>"
+            "\xE2\x9A\xA0 starts before %s finish%s</span>",
+            cf->str, nc > 1 ? "" : "es");
+    }
+    g_string_free(cf, TRUE);
 
     gtk_label_set_markup(GTK_LABEL(a->detail_body), s->str);
     g_string_free(s, TRUE);
@@ -388,7 +427,15 @@ static void draw_chart(GtkDrawingArea *da, cairo_t *cr, int width, int height, g
             double xs = x_for_jul(a, task_start_jul(t));
             double ys = i * ROW_H + ROW_H / 2.0;
 
-            cairo_set_source_rgba(cr, 0.45, 0.45, 0.5, 0.9);
+            /* A task should start only after the tasks it depends on finish.
+             * If it starts on or before a predecessor's last day, the schedule
+             * is violated (it sits in front of its dependency in time) — flag
+             * that link in red. */
+            gboolean conflict = task_start_jul(t) <= task_end_jul(p);
+            if (conflict)
+                cairo_set_source_rgba(cr, 0.85, 0.20, 0.20, 0.95);
+            else
+                cairo_set_source_rgba(cr, 0.45, 0.45, 0.5, 0.9);
             cairo_move_to(cr, xp, yp);
             cairo_line_to(cr, xp + 8, yp);
             cairo_line_to(cr, xp + 8, ys);
@@ -695,6 +742,21 @@ static void editor_free(gpointer p)
     g_free(e);
 }
 
+/* Remember the editor's current size so the next one opens the same — kept in
+ * memory for the session only, not persisted. */
+static void remember_editor_size(App *a, GtkWidget *dlg)
+{
+    int w = gtk_widget_get_width(dlg);
+    int h = gtk_widget_get_height(dlg);
+    if (w > 0 && h > 0) { a->editor_w = w; a->editor_h = h; }
+}
+
+static gboolean on_editor_close(GtkWindow *dlg, gpointer ud)
+{
+    remember_editor_size(ud, GTK_WIDGET(dlg));
+    return FALSE;   /* let the window close normally */
+}
+
 static void on_editor_ok(GtkButton *b, gpointer ud)
 {
     (void)b;
@@ -702,6 +764,8 @@ static void on_editor_ok(GtkButton *b, gpointer ud)
     App *a = e->app;
     Task *t = e->task;
     gboolean creating = (t == NULL);
+
+    remember_editor_size(a, GTK_WIDGET(e->dlg));
 
     if (creating) {
         t = g_new0(Task, 1);
@@ -752,6 +816,7 @@ static void on_editor_cancel(GtkButton *b, gpointer ud)
 {
     Editor *e = ud;
     (void)b;
+    remember_editor_size(e->app, GTK_WIDGET(e->dlg));
     gtk_window_destroy(e->dlg);
 }
 
@@ -766,6 +831,30 @@ static GtkWidget *form_row(GtkWidget *grid, int row, const char *label, GtkWidge
     return field;
 }
 
+/* Pick a comfortable editor size relative to the monitor the app is on. */
+static void good_dialog_size(App *a, int *w, int *h)
+{
+    int sw = 1920, sh = 1080;                 /* sensible fallback */
+    GdkDisplay *disp = gdk_display_get_default();
+    GdkSurface *surf = a->win ? gtk_native_get_surface(GTK_NATIVE(a->win)) : NULL;
+    GdkMonitor *mon  = (surf && disp) ? gdk_display_get_monitor_at_surface(disp, surf) : NULL;
+    GdkMonitor *owned = NULL;
+    if (!mon && disp) {
+        GListModel *mons = gdk_display_get_monitors(disp);
+        if (mons && g_list_model_get_n_items(mons) > 0)
+            mon = owned = g_list_model_get_item(mons, 0);
+    }
+    if (mon) {
+        GdkRectangle geo;
+        gdk_monitor_get_geometry(mon, &geo);
+        if (geo.width  > 0) sw = geo.width;
+        if (geo.height > 0) sh = geo.height;
+    }
+    if (owned) g_object_unref(owned);
+    *w = CLAMP((int)(sw * 0.24), 380, 480);
+    *h = CLAMP((int)(sh * 0.74), 620, 940);
+}
+
 static void open_editor(App *a, Task *task)
 {
     Editor *e = g_new0(Editor, 1);
@@ -778,7 +867,15 @@ static void open_editor(App *a, Task *task)
     gtk_window_set_title(GTK_WINDOW(dlg), task ? "Edit Task" : "New Task");
     gtk_window_set_transient_for(GTK_WINDOW(dlg), a->win);
     gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dlg), 380, 600);
+    int dlg_w, dlg_h;
+    if (a->editor_w > 0 && a->editor_h > 0) {     /* reuse this session's size */
+        dlg_w = a->editor_w;
+        dlg_h = a->editor_h;
+    } else {
+        good_dialog_size(a, &dlg_w, &dlg_h);
+    }
+    gtk_window_set_default_size(GTK_WINDOW(dlg), dlg_w, dlg_h);
+    g_signal_connect(dlg, "close-request", G_CALLBACK(on_editor_close), a);
     g_object_set_data_full(G_OBJECT(dlg), "editor", e, editor_free);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -910,6 +1007,7 @@ static void open_editor(App *a, Task *task)
 
     g_signal_connect(cancel, "clicked", G_CALLBACK(on_editor_cancel), e);
     g_signal_connect(ok, "clicked", G_CALLBACK(on_editor_ok), e);
+    gtk_window_set_default_widget(GTK_WINDOW(dlg), ok);   /* Enter confirms */
 
     gtk_window_present(GTK_WINDOW(dlg));
     gtk_widget_grab_focus(e->name_entry);
@@ -1272,6 +1370,14 @@ static gboolean on_query_tooltip(GtkWidget *w, int x, int y, gboolean kbd,
         g_string_append_printf(s, "\n\n%s", de);
         g_free(de);
     }
+    GString *cf = g_string_new(NULL);
+    int nc = task_conflicts(a, t, cf);
+    if (nc) {
+        g_string_append_printf(s,
+            "\n\n<span foreground='#ff6b6b'>\xE2\x9A\xA0 starts before %s finish%s</span>",
+            cf->str, nc > 1 ? "" : "es");
+    }
+    g_string_free(cf, TRUE);
     gtk_tooltip_set_markup(tip, s->str);
     g_string_free(s, TRUE);
     return TRUE;
@@ -1301,6 +1407,60 @@ static void select_relative(App *a, int delta)
     gtk_widget_queue_draw(a->chart_area);
     gtk_widget_queue_draw(a->names_area);
     update_details(a);
+}
+
+/* Move the selected task up/down in the row order (delta = -1 or +1). */
+static void move_selected(App *a, int delta)
+{
+    if (!a->selected) return;
+    int i = task_index_by_id(a, a->selected->id);
+    int j = i + delta;
+    if (i < 0 || j < 0 || j >= (int)a->tasks->len) return;
+    gpointer tmp = a->tasks->pdata[i];
+    a->tasks->pdata[i] = a->tasks->pdata[j];
+    a->tasks->pdata[j] = tmp;
+    mark_dirty(a);
+    refresh_all(a);
+    ensure_row_visible(a, j);
+}
+
+static void act_move_up  (GtkButton *b, gpointer ud) { (void)b; move_selected(ud, -1); }
+static void act_move_down(GtkButton *b, gpointer ud) { (void)b; move_selected(ud, +1); }
+
+/* Shift the selected task's start by whole days (keeps duration). */
+static void nudge_start(App *a, int days)
+{
+    Task *t = a->selected;
+    if (!t) return;
+    long j = (long)task_start_jul(t) + days;
+    if (j < 1) return;
+    g_date_set_julian(&t->start, (guint32)j);
+    mark_dirty(a);
+    refresh_all(a);
+}
+
+/* Grow/shrink the selected task's duration (keeps start). */
+static void adjust_duration(App *a, int days)
+{
+    Task *t = a->selected;
+    if (!t) return;
+    int nd = MAX(1, t->duration + days);
+    if (nd == t->duration) return;
+    t->duration = nd;
+    mark_dirty(a);
+    refresh_all(a);
+}
+
+/* Bump the selected task's progress, clamped to 0..100. */
+static void adjust_progress(App *a, int delta)
+{
+    Task *t = a->selected;
+    if (!t) return;
+    int np = CLAMP(t->progress + delta, 0, 100);
+    if (np == t->progress) return;
+    t->progress = np;
+    mark_dirty(a);
+    refresh_all(a);
 }
 
 static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpointer ud)
@@ -1411,15 +1571,24 @@ static gboolean on_key(GtkEventControllerKey *c, guint keyval, guint code,
 {
     (void)c; (void)code;
     App *a = ud;
-    gboolean ctrl = (state & GDK_CONTROL_MASK) != 0;
+    gboolean ctrl  = (state & GDK_CONTROL_MASK) != 0;
+    gboolean shift = (state & GDK_SHIFT_MASK) != 0;
     if (ctrl && (keyval == GDK_KEY_s || keyval == GDK_KEY_S)) { act_save(NULL, a); return TRUE; }
     if (ctrl && (keyval == GDK_KEY_o || keyval == GDK_KEY_O)) { act_open(NULL, a); return TRUE; }
     if (ctrl && (keyval == GDK_KEY_n || keyval == GDK_KEY_N)) { act_new(NULL, a);  return TRUE; }
     if (ctrl && (keyval == GDK_KEY_e || keyval == GDK_KEY_E)) { act_export(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_BackSpace) { act_delete(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Insert) { act_add(NULL, a); return TRUE; }
-    if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { select_relative(a, -1); return TRUE; }
-    if (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down) { select_relative(a, +1); return TRUE; }
+    if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { ctrl ? move_selected(a, -1) : select_relative(a, -1); return TRUE; }
+    if (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down) { ctrl ? move_selected(a, +1) : select_relative(a, +1); return TRUE; }
+
+    /* Editing the selected task: arrows move/resize in time, +/- adjust progress. */
+    if (a->selected) {
+        if (keyval == GDK_KEY_Left  || keyval == GDK_KEY_KP_Left)  { shift ? adjust_duration(a, -1) : nudge_start(a, -1); return TRUE; }
+        if (keyval == GDK_KEY_Right || keyval == GDK_KEY_KP_Right) { shift ? adjust_duration(a, +1) : nudge_start(a, +1); return TRUE; }
+        if (keyval == GDK_KEY_plus  || keyval == GDK_KEY_equal || keyval == GDK_KEY_KP_Add)      { adjust_progress(a,  5); return TRUE; }
+        if (keyval == GDK_KEY_minus || keyval == GDK_KEY_underscore || keyval == GDK_KEY_KP_Subtract) { adjust_progress(a, -5); return TRUE; }
+    }
     return FALSE;
 }
 
@@ -1460,14 +1629,14 @@ static void load_sample(App *a)
         y, 7, 8, 18, 25, t2->id, 2);
     Task *t4 = make_task(a, "Testing", "Dave",
         "Integration and acceptance testing; file and triage bugs.",
-        y, 7, 24, 10, 0, t3->id, 3);
+        y, 7, 27, 10, 0, t3->id, 3);
     Task *t5 = make_task(a, "Documentation", "Alice",
         "User guide and API reference.",
         y, 7, 13, 12, 10, t2->id, 4);
     /* Release waits on both Testing and Documentation */
     Task *rel = make_task(a, "Release", "Bob",
         "Tag, package and publish the 1.0 release.",
-        y, 8, 5, 3, 0, t4->id, 5);
+        y, 8, 8, 3, 0, t4->id, 5);
     task_add_dep(rel, t5->id);
 }
 
@@ -1517,6 +1686,10 @@ static void activate(GtkApplication *gapp, gpointer ud)
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->edit_btn);
     a->del_btn = tool_button("list-remove-symbolic", "Delete task (Del)", G_CALLBACK(act_delete), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->del_btn);
+    a->up_btn = tool_button("go-up-symbolic", "Move task up (Ctrl+Up)", G_CALLBACK(act_move_up), a);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->up_btn);
+    a->down_btn = tool_button("go-down-symbolic", "Move task down (Ctrl+Down)", G_CALLBACK(act_move_down), a);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->down_btn);
 
     GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sep);

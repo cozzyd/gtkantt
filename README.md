@@ -14,16 +14,21 @@ A small vibecoded (Claude) GTK4 desktop application for creating and viewing Gan
   assignee.
 - **Task bars** with a progress fill and percentage label.
 - **Multiple dependencies** per task, drawn as elbow arrows from every
-  predecessor.
+  predecessor. Links that break causality — a task starting before a
+  predecessor finishes — are drawn in red.
 - **Selected-task details** in a panel along the bottom (assignee, start/end,
-  duration, progress, predecessors, the tasks it blocks, and notes).
+  duration, progress, predecessors, the tasks it blocks, and notes), including a
+  warning when the task starts before a predecessor finishes.
 - **Editing**
   - Add / Edit / Delete tasks from the toolbar (name, assignee, start date via a
     calendar, duration, % progress, dependencies, colour, multi-line
     description).
   - Double-click a bar to edit it; hover a bar for a details tooltip.
   - Drag a bar to reschedule it; drag either edge to resize (snaps to days).
-  - Navigate tasks with the **↑/↓** keys.
+  - Navigate tasks with the **↑/↓** keys; reorder them with the toolbar
+    move buttons or **Ctrl+↑ / Ctrl+↓**.
+  - With a task selected, edit it from the keyboard: **←/→** move it in time,
+    **Shift+←/→** resize it, **+/−** adjust progress.
   - **Link on the chart:** select a bar, then **Ctrl+click** another to make it
     depend on the selected one (chains with successive Ctrl+clicks);
     **Ctrl+Shift+click** removes a link. Cycles are prevented automatically.
@@ -162,6 +167,10 @@ The output format is chosen from the extension (`.pdf`, `.svg`, `.png`):
 | Key                  | Action                                  |
 |----------------------|-----------------------------------------|
 | `↑` / `↓`            | Select previous / next task             |
+| `Ctrl+↑` / `Ctrl+↓`  | Move selected task up / down (reorder)  |
+| `←` / `→`            | Move selected task earlier / later (1 day) |
+| `Shift+←` / `Shift+→`| Shorten / lengthen selected task (1 day) |
+| `+` / `-`            | Increase / decrease progress (5%)       |
 | `Insert`             | Add task                                |
 | `Delete`             | Delete selected                         |
 | `Ctrl+click`         | Link clicked task to the selected one   |

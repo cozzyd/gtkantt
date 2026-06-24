@@ -43,7 +43,25 @@ removes the link. Navigate tasks with the
 .B Up
 and
 .B Down
-keys.
+keys, and reorder the selected task with
+.B Ctrl+Up
+and
+.BR Ctrl+Down .
+With a task selected,
+.B Left
+and
+.B Right
+move it in time,
+.B Shift+Left
+and
+.B Shift+Right
+resize it, and
+.B +
+and
+.B \-
+adjust its progress. A dependency that breaks causality \(en a task starting
+before a predecessor finishes \(en is drawn in red and noted in the details
+panel.
 .SH FILES
 Charts are saved as plain\-text GLib key files, conventionally with a
 .I .gantt

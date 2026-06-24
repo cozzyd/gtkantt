@@ -36,6 +36,9 @@ A small vibecoded (Claude) GTK4 desktop application for creating and viewing Gan
 - **Save / Open** charts as plain-text `.gantt` files (GLib key-file format).
 - **Export** to PDF, SVG or PNG — both from the **Export…** button and headless
   from the command line.
+- **Undo / redo** for every edit (`Ctrl+Z` / `Ctrl+Y`), and a prompt before
+  discarding unsaved changes on New, Open or Quit.
+- Built-in **keyboard-shortcut help** (`F1`).
 
 ## Dependencies
 
@@ -180,6 +183,9 @@ The output format is chosen from the extension (`.pdf`, `.svg`, `.png`):
 | `Ctrl+O`             | Open                                    |
 | `Ctrl+S`             | Save                                    |
 | `Ctrl+E`             | Export…                                 |
+| `Ctrl+Z`             | Undo                                    |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo                               |
+| `F1`                 | Show keyboard shortcuts                 |
 
 ## File format
 

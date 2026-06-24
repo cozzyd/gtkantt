@@ -57,6 +57,13 @@ typedef struct {
     GtkWidget          *detail_body;
     int                 editor_w;   /* last editor size this session (0 = unset) */
     int                 editor_h;
+    GtkWidget          *undo_btn;
+    GtkWidget          *redo_btn;
+    GPtrArray          *undo_stack; /* of char* serialized documents */
+    GPtrArray          *redo_stack;
+    char               *drag_snapshot;  /* pre-drag state, committed on change */
+    int                 last_op;    /* for coalescing repeated edits */
+    gint64              last_op_time;
 
     GPtrArray          *tasks;       /* of Task* */
     int                 next_id;
@@ -67,6 +74,7 @@ typedef struct {
     Task               *selected;
     char               *filepath;
     gboolean            dirty;
+    gboolean            quitting;
 
     /* drag state */
     Task               *drag_task;
@@ -80,6 +88,10 @@ static const char *PALETTE[] = {
     "#76b7b2", "#edc948", "#b07aa1", "#ff9da7",
 };
 static const int PALETTE_N = G_N_ELEMENTS(PALETTE);
+
+/* Undo operation kinds; positive kinds coalesce consecutive repeats. */
+enum { UNDO_DISCRETE = 0, UNDO_NUDGE = 1, UNDO_RESIZE = 2, UNDO_PROGRESS = 3 };
+static void record_undo(App *a, int op);
 
 /* ------------------------------------------------------------------ */
 /* model helpers                                                      */
@@ -766,6 +778,7 @@ static void on_editor_ok(GtkButton *b, gpointer ud)
     gboolean creating = (t == NULL);
 
     remember_editor_size(a, GTK_WIDGET(e->dlg));
+    record_undo(a, UNDO_DISCRETE);
 
     if (creating) {
         t = g_new0(Task, 1);
@@ -1017,11 +1030,12 @@ static void open_editor(App *a, Task *task)
 /* save / load (GKeyFile, .gantt)                                     */
 /* ------------------------------------------------------------------ */
 
-static gboolean save_to_path(App *a, const char *path, GError **err)
+static GKeyFile *doc_to_keyfile(App *a)
 {
     GKeyFile *kf = g_key_file_new();
     g_key_file_set_string(kf, "meta", "app", "gtkantt");
     g_key_file_set_integer(kf, "meta", "version", 1);
+    g_key_file_set_integer(kf, "meta", "selected", a->selected ? a->selected->id : -1);
 
     for (guint i = 0; i < a->tasks->len; i++) {
         Task *t = g_ptr_array_index(a->tasks, i);
@@ -1043,7 +1057,12 @@ static gboolean save_to_path(App *a, const char *path, GError **err)
         g_key_file_set_string(kf, grp, "color", cs);
         g_free(cs);
     }
+    return kf;
+}
 
+static gboolean save_to_path(App *a, const char *path, GError **err)
+{
+    GKeyFile *kf = doc_to_keyfile(a);
     gboolean ok = g_key_file_save_to_file(kf, path, err);
     g_key_file_free(kf);
     if (ok) {
@@ -1055,14 +1074,8 @@ static gboolean save_to_path(App *a, const char *path, GError **err)
     return ok;
 }
 
-static gboolean load_from_path(App *a, const char *path, GError **err)
+static void doc_from_keyfile(App *a, GKeyFile *kf)
 {
-    GKeyFile *kf = g_key_file_new();
-    if (!g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, err)) {
-        g_key_file_free(kf);
-        return FALSE;
-    }
-
     g_ptr_array_set_size(a->tasks, 0);
     a->selected = NULL;
     a->next_id = 1;
@@ -1109,11 +1122,114 @@ static gboolean load_from_path(App *a, const char *path, GError **err)
         if (t->id >= a->next_id) a->next_id = t->id + 1;
     }
     g_strfreev(groups);
+
+    if (g_key_file_has_key(kf, "meta", "selected", NULL)) {
+        int sel = g_key_file_get_integer(kf, "meta", "selected", NULL);
+        a->selected = (sel >= 0) ? task_get(a, sel) : NULL;
+    }
+}
+
+static char *doc_serialize(App *a)
+{
+    GKeyFile *kf = doc_to_keyfile(a);
+    char *data = g_key_file_to_data(kf, NULL, NULL);
+    g_key_file_free(kf);
+    return data;
+}
+
+static void doc_load_data(App *a, const char *data)
+{
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_data(kf, data, (gsize)-1, G_KEY_FILE_NONE, NULL))
+        doc_from_keyfile(a, kf);
+    g_key_file_free(kf);
+}
+
+/* ------------------------------------------------------------------ */
+/* undo / redo (stacks of serialized document snapshots)              */
+/* ------------------------------------------------------------------ */
+
+static void undo_set_sensitivity(App *a)
+{
+    if (a->undo_btn) gtk_widget_set_sensitive(a->undo_btn, a->undo_stack->len > 0);
+    if (a->redo_btn) gtk_widget_set_sensitive(a->redo_btn, a->redo_stack->len > 0);
+}
+
+static void undo_clear(App *a)
+{
+    if (a->undo_stack) g_ptr_array_set_size(a->undo_stack, 0);
+    if (a->redo_stack) g_ptr_array_set_size(a->redo_stack, 0);
+    a->last_op = -1;
+    undo_set_sensitivity(a);
+}
+
+/* Push a snapshot (takes ownership) and drop the redo history. */
+static void undo_push(App *a, char *snap)
+{
+    g_ptr_array_add(a->undo_stack, snap);
+    g_ptr_array_set_size(a->redo_stack, 0);
+    while (a->undo_stack->len > 200) g_ptr_array_remove_index(a->undo_stack, 0);
+    undo_set_sensitivity(a);
+}
+
+/* Record the current state before a mutation. Consecutive same-kind edits
+ * within a short window coalesce into one step (e.g. holding an arrow key). */
+static void record_undo(App *a, int op)
+{
+    gint64 now = g_get_monotonic_time();
+    if (op > 0 && op == a->last_op && now - a->last_op_time < 700000) {
+        a->last_op_time = now;
+        return;
+    }
+    undo_push(a, doc_serialize(a));
+    a->last_op = op;
+    a->last_op_time = now;
+}
+
+static void act_undo(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    App *a = ud;
+    if (a->undo_stack->len == 0) return;
+    g_ptr_array_add(a->redo_stack, doc_serialize(a));
+    char *prev = g_ptr_array_steal_index(a->undo_stack, a->undo_stack->len - 1);
+    doc_load_data(a, prev);
+    g_free(prev);
+    a->last_op = -1;
+    a->dirty = TRUE;
+    refresh_all(a);
+    undo_set_sensitivity(a);
+}
+
+static void act_redo(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    App *a = ud;
+    if (a->redo_stack->len == 0) return;
+    g_ptr_array_add(a->undo_stack, doc_serialize(a));
+    char *next = g_ptr_array_steal_index(a->redo_stack, a->redo_stack->len - 1);
+    doc_load_data(a, next);
+    g_free(next);
+    a->last_op = -1;
+    a->dirty = TRUE;
+    refresh_all(a);
+    undo_set_sensitivity(a);
+}
+
+static gboolean load_from_path(App *a, const char *path, GError **err)
+{
+    GKeyFile *kf = g_key_file_new();
+    if (!g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, err)) {
+        g_key_file_free(kf);
+        return FALSE;
+    }
+    doc_from_keyfile(a, kf);
     g_key_file_free(kf);
 
     g_free(a->filepath);
     a->filepath = g_strdup(path);
     a->dirty = FALSE;
+    undo_clear(a);
     refresh_all(a);
     return TRUE;
 }
@@ -1180,6 +1296,7 @@ static void act_delete(GtkButton *b, gpointer ud)
     (void)b;
     App *a = ud;
     if (!a->selected) return;
+    record_undo(a, UNDO_DISCRETE);
     int id = a->selected->id;
     /* clear dangling dependencies */
     for (guint i = 0; i < a->tasks->len; i++)
@@ -1190,25 +1307,67 @@ static void act_delete(GtkButton *b, gpointer ud)
     refresh_all(a);
 }
 
-static void act_new(GtkButton *b, gpointer ud)
+static void do_new(App *a)
 {
-    (void)b;
-    App *a = ud;
     g_ptr_array_set_size(a->tasks, 0);
     a->selected = NULL;
     a->next_id = 1;
     g_clear_pointer(&a->filepath, g_free);
     a->dirty = FALSE;
+    undo_clear(a);
     refresh_all(a);
 }
 
-static void act_open(GtkButton *b, gpointer ud)
+static void do_open(App *a)
 {
-    (void)b;
-    App *a = ud;
     GtkFileDialog *fd = make_file_dialog();
     gtk_file_dialog_open(fd, a->win, NULL, on_open_done, a);
     g_object_unref(fd);
+}
+
+static void do_quit(App *a)
+{
+    a->quitting = TRUE;
+    gtk_window_destroy(a->win);
+}
+
+/* Ask before discarding unsaved work, then run `proceed`. */
+typedef struct { App *a; void (*proceed)(App *); } Confirm;
+
+static void on_confirm_done(GObject *src, GAsyncResult *res, gpointer ud)
+{
+    Confirm *c = ud;
+    int btn = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, NULL);
+    if (btn == 1) c->proceed(c->a);   /* 1 = Discard */
+    g_free(c);
+}
+
+static void confirm_discard(App *a, void (*proceed)(App *))
+{
+    if (!a->dirty) { proceed(a); return; }
+    GtkAlertDialog *d = gtk_alert_dialog_new("Discard unsaved changes?");
+    gtk_alert_dialog_set_detail(d, "The current chart has unsaved changes that will be lost.");
+    const char *btns[] = { "Cancel", "Discard", NULL };
+    gtk_alert_dialog_set_buttons(d, btns);
+    gtk_alert_dialog_set_cancel_button(d, 0);
+    gtk_alert_dialog_set_default_button(d, 0);
+    Confirm *c = g_new(Confirm, 1);
+    c->a = a;
+    c->proceed = proceed;
+    gtk_alert_dialog_choose(d, a->win, NULL, on_confirm_done, c);
+    g_object_unref(d);
+}
+
+static void act_new (GtkButton *b, gpointer ud) { (void)b; confirm_discard(ud, do_new);  }
+static void act_open(GtkButton *b, gpointer ud) { (void)b; confirm_discard(ud, do_open); }
+
+static gboolean on_close_request(GtkWindow *win, gpointer ud)
+{
+    (void)win;
+    App *a = ud;
+    if (a->quitting || !a->dirty) return FALSE;   /* allow the window to close */
+    confirm_discard(a, do_quit);
+    return TRUE;                                   /* block; do_quit closes if confirmed */
 }
 
 static void act_save(GtkButton *b, gpointer ud)
@@ -1321,6 +1480,107 @@ static void act_zoom_in (GtkButton *b, gpointer ud) { (void)b; App *a = ud; set_
 static void act_zoom_out(GtkButton *b, gpointer ud) { (void)b; App *a = ud; set_zoom(a, a->day_width / 1.3); }
 
 /* ------------------------------------------------------------------ */
+/* keyboard-shortcut help dialog                                      */
+/* ------------------------------------------------------------------ */
+
+static void help_section(GtkGrid *g, int *row, const char *title)
+{
+    GtkWidget *h = gtk_label_new(NULL);
+    char *m = g_strdup_printf("<b>%s</b>", title);
+    gtk_label_set_markup(GTK_LABEL(h), m);
+    g_free(m);
+    gtk_widget_set_halign(h, GTK_ALIGN_START);
+    gtk_widget_set_margin_top(h, *row ? 14 : 0);
+    gtk_grid_attach(g, h, 0, (*row)++, 2, 1);
+}
+
+static void help_row(GtkGrid *g, int *row, const char *keys, const char *desc)
+{
+    GtkWidget *k = gtk_label_new(NULL);
+    char *m = g_strdup_printf("<tt>%s</tt>", keys);
+    gtk_label_set_markup(GTK_LABEL(k), m);
+    g_free(m);
+    gtk_widget_set_halign(k, GTK_ALIGN_END);
+    gtk_widget_set_valign(k, GTK_ALIGN_START);
+    GtkWidget *d = gtk_label_new(desc);
+    gtk_widget_set_halign(d, GTK_ALIGN_START);
+    gtk_label_set_xalign(GTK_LABEL(d), 0.0);
+    gtk_grid_attach(g, k, 0, *row, 1, 1);
+    gtk_grid_attach(g, d, 1, (*row)++, 1, 1);
+}
+
+static void act_help(GtkButton *b, gpointer ud)
+{
+    (void)b;
+    App *a = ud;
+    GtkWidget *dlg = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(dlg), "Keyboard Shortcuts");
+    gtk_window_set_transient_for(GTK_WINDOW(dlg), a->win);
+    gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(dlg), 480, 560);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child(GTK_WINDOW(dlg), box);
+
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(sw, TRUE);
+    gtk_box_append(GTK_BOX(box), sw);
+
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 20);
+    gtk_widget_set_margin_top(grid, 18);
+    gtk_widget_set_margin_bottom(grid, 18);
+    gtk_widget_set_margin_start(grid, 18);
+    gtk_widget_set_margin_end(grid, 18);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), grid);
+
+    int row = 0;
+    GtkGrid *G = GTK_GRID(grid);
+    help_section(G, &row, "Tasks");
+    help_row(G, &row, "\xE2\x86\x91 / \xE2\x86\x93",            "Select previous / next task");
+    help_row(G, &row, "Ctrl+\xE2\x86\x91 / Ctrl+\xE2\x86\x93",  "Move task up / down");
+    help_row(G, &row, "Insert",                                "Add task");
+    help_row(G, &row, "Delete",                                "Delete selected task");
+    help_row(G, &row, "double-click",                          "Edit task");
+
+    help_section(G, &row, "Edit selected task");
+    help_row(G, &row, "\xE2\x86\x90 / \xE2\x86\x92",                       "Move earlier / later (1 day)");
+    help_row(G, &row, "Shift+\xE2\x86\x90 / Shift+\xE2\x86\x92",           "Shorten / lengthen (1 day)");
+    help_row(G, &row, "PgUp / PgDn",                                       "Progress +/- 5%");
+
+    help_section(G, &row, "Dependencies");
+    help_row(G, &row, "Ctrl+click",        "Link clicked task to the selected one");
+    help_row(G, &row, "Ctrl+Shift+click",  "Unlink clicked task from the selected");
+
+    help_section(G, &row, "View");
+    help_row(G, &row, "+ / -",     "Zoom in / out");
+
+    help_section(G, &row, "File & edit");
+    help_row(G, &row, "Ctrl+N",                "New chart");
+    help_row(G, &row, "Ctrl+O",                "Open");
+    help_row(G, &row, "Ctrl+S",                "Save");
+    help_row(G, &row, "Ctrl+E",                "Export\xE2\x80\xA6");
+    help_row(G, &row, "Ctrl+Z",                "Undo");
+    help_row(G, &row, "Ctrl+Y / Ctrl+Shift+Z", "Redo");
+
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(btns, GTK_ALIGN_END);
+    gtk_widget_set_margin_end(btns, 14);
+    gtk_widget_set_margin_bottom(btns, 14);
+    gtk_widget_set_margin_top(btns, 6);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_destroy), dlg);
+    gtk_box_append(GTK_BOX(btns), close);
+    gtk_box_append(GTK_BOX(box), btns);
+    gtk_window_set_default_widget(GTK_WINDOW(dlg), close);
+
+    gtk_window_present(GTK_WINDOW(dlg));
+}
+
+/* ------------------------------------------------------------------ */
 /* chart interaction                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -1416,6 +1676,7 @@ static void move_selected(App *a, int delta)
     int i = task_index_by_id(a, a->selected->id);
     int j = i + delta;
     if (i < 0 || j < 0 || j >= (int)a->tasks->len) return;
+    record_undo(a, UNDO_DISCRETE);
     gpointer tmp = a->tasks->pdata[i];
     a->tasks->pdata[i] = a->tasks->pdata[j];
     a->tasks->pdata[j] = tmp;
@@ -1434,6 +1695,7 @@ static void nudge_start(App *a, int days)
     if (!t) return;
     long j = (long)task_start_jul(t) + days;
     if (j < 1) return;
+    record_undo(a, UNDO_NUDGE);
     g_date_set_julian(&t->start, (guint32)j);
     mark_dirty(a);
     refresh_all(a);
@@ -1446,6 +1708,7 @@ static void adjust_duration(App *a, int days)
     if (!t) return;
     int nd = MAX(1, t->duration + days);
     if (nd == t->duration) return;
+    record_undo(a, UNDO_RESIZE);
     t->duration = nd;
     mark_dirty(a);
     refresh_all(a);
@@ -1458,6 +1721,7 @@ static void adjust_progress(App *a, int delta)
     if (!t) return;
     int np = CLAMP(t->progress + delta, 0, 100);
     if (np == t->progress) return;
+    record_undo(a, UNDO_PROGRESS);
     t->progress = np;
     mark_dirty(a);
     refresh_all(a);
@@ -1485,13 +1749,18 @@ static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpoi
     if (ctrl && a->selected && t && t != a->selected) {
         Task *pred = a->selected;
         if (shift) {
-            task_remove_dep(t, pred->id);
-            task_remove_dep(pred, t->id);
+            if (task_has_dep(t, pred->id) || task_has_dep(pred, t->id)) {
+                record_undo(a, UNDO_DISCRETE);
+                task_remove_dep(t, pred->id);
+                task_remove_dep(pred, t->id);
+                mark_dirty(a);
+            }
         } else if (!task_has_dep(t, pred->id) && !dep_reaches(a, pred->id, t->id)) {
+            record_undo(a, UNDO_DISCRETE);
             task_add_dep(t, pred->id);
+            mark_dirty(a);
         }
         a->selected = t;
-        mark_dirty(a);
         refresh_all(a);
         return;
     }
@@ -1507,6 +1776,7 @@ static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpoi
 static void on_drag_begin(GtkGestureDrag *g, double sx, double sy, gpointer ud)
 {
     App *a = ud;
+    g_clear_pointer(&a->drag_snapshot, g_free);
     /* Ctrl(+Shift)+click is reserved for (un)linking dependencies — don't drag
      * and don't disturb the selected predecessor; on_pressed handles it. */
     GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
@@ -1521,6 +1791,7 @@ static void on_drag_begin(GtkGestureDrag *g, double sx, double sy, gpointer ud)
         a->drag_orig_start = task_start_jul(t);
         a->drag_orig_dur   = t->duration;
         a->selected = t;
+        a->drag_snapshot = doc_serialize(a);   /* committed on drag-end if changed */
         update_sensitivity(a);
         update_details(a);
     }
@@ -1557,11 +1828,16 @@ static void on_drag_end(GtkGestureDrag *g, double ox, double oy, gpointer ud)
     if (t && a->drag_mode) {
         gboolean changed = (task_start_jul(t) != a->drag_orig_start) ||
                            (t->duration != a->drag_orig_dur);
-        if (changed) {
+        if (changed && a->drag_snapshot) {
+            undo_push(a, a->drag_snapshot);   /* takes ownership */
+            a->drag_snapshot = NULL;
+            a->last_op = UNDO_DISCRETE;
+            a->last_op_time = g_get_monotonic_time();
             mark_dirty(a);
             refresh_all(a);
         }
     }
+    g_clear_pointer(&a->drag_snapshot, g_free);
     a->drag_task = NULL;
     a->drag_mode = 0;
 }
@@ -1577,6 +1853,9 @@ static gboolean on_key(GtkEventControllerKey *c, guint keyval, guint code,
     if (ctrl && (keyval == GDK_KEY_o || keyval == GDK_KEY_O)) { act_open(NULL, a); return TRUE; }
     if (ctrl && (keyval == GDK_KEY_n || keyval == GDK_KEY_N)) { act_new(NULL, a);  return TRUE; }
     if (ctrl && (keyval == GDK_KEY_e || keyval == GDK_KEY_E)) { act_export(NULL, a); return TRUE; }
+    if (ctrl && (keyval == GDK_KEY_z || keyval == GDK_KEY_Z)) { shift ? act_redo(NULL, a) : act_undo(NULL, a); return TRUE; }
+    if (ctrl && (keyval == GDK_KEY_y || keyval == GDK_KEY_Y)) { act_redo(NULL, a); return TRUE; }
+    if (keyval == GDK_KEY_F1) { act_help(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_BackSpace) { act_delete(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Insert) { act_add(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { ctrl ? move_selected(a, -1) : select_relative(a, -1); return TRUE; }
@@ -1694,6 +1973,11 @@ static void activate(GtkApplication *gapp, gpointer ud)
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->up_btn);
     a->down_btn = tool_button("go-down-symbolic", "Move task down (Ctrl+Down)", G_CALLBACK(act_move_down), a);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->down_btn);
+    a->undo_btn = tool_button("edit-undo-symbolic", "Undo (Ctrl+Z)", G_CALLBACK(act_undo), a);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->undo_btn);
+    a->redo_btn = tool_button("edit-redo-symbolic", "Redo (Ctrl+Y)", G_CALLBACK(act_redo), a);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), a->redo_btn);
+    undo_set_sensitivity(a);
 
     GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sep);
@@ -1703,6 +1987,9 @@ static void activate(GtkApplication *gapp, gpointer ud)
         tool_button("zoom-in-symbolic", "Zoom in (+)", G_CALLBACK(act_zoom_in), a));
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb),
         tool_button("go-jump-symbolic", "Scroll to today", G_CALLBACK(act_today), a));
+
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(hb),
+        tool_button("help-about-symbolic", "Keyboard shortcuts (F1)", G_CALLBACK(act_help), a));
 
     GtkWidget *export_btn = gtk_button_new_with_label("Export…");
     gtk_widget_set_tooltip_text(export_btn, "Export to PDF, SVG or PNG (Ctrl+E)");
@@ -1809,6 +2096,8 @@ static void activate(GtkApplication *gapp, gpointer ud)
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key), a);
     gtk_widget_add_controller(win, keys);
 
+    g_signal_connect(win, "close-request", G_CALLBACK(on_close_request), a);
+
     refresh_all(a);
     scroll_to_jul(a, today_jul());
     gtk_window_present(GTK_WINDOW(win));
@@ -1819,6 +2108,9 @@ static void app_shutdown(GApplication *gapp, gpointer ud)
     (void)gapp;
     App *a = ud;
     g_ptr_array_unref(a->tasks);
+    g_ptr_array_unref(a->undo_stack);
+    g_ptr_array_unref(a->redo_stack);
+    g_free(a->drag_snapshot);
     g_free(a->filepath);
 }
 
@@ -1826,6 +2118,9 @@ int main(int argc, char **argv)
 {
     App a = { 0 };
     a.tasks = g_ptr_array_new_with_free_func(task_free);
+    a.undo_stack = g_ptr_array_new_with_free_func(g_free);
+    a.redo_stack = g_ptr_array_new_with_free_func(g_free);
+    a.last_op = -1;
     a.next_id = 1;
     a.day_width = 18.0;
     a.selected = NULL;
@@ -1855,6 +2150,8 @@ int main(int argc, char **argv)
         gboolean ok = export_chart(&a, export_path, fmt);
         g_printerr(ok ? "wrote %s\n" : "export failed: %s\n", export_path);
         g_ptr_array_unref(a.tasks);
+        g_ptr_array_unref(a.undo_stack);
+        g_ptr_array_unref(a.redo_stack);
         return ok ? 0 : 1;
     }
 

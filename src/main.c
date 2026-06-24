@@ -1582,12 +1582,16 @@ static gboolean on_key(GtkEventControllerKey *c, guint keyval, guint code,
     if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { ctrl ? move_selected(a, -1) : select_relative(a, -1); return TRUE; }
     if (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down) { ctrl ? move_selected(a, +1) : select_relative(a, +1); return TRUE; }
 
-    /* Editing the selected task: arrows move/resize in time, +/- adjust progress. */
+    /* Zoom the timeline (independent of any selection). */
+    if (keyval == GDK_KEY_plus  || keyval == GDK_KEY_equal      || keyval == GDK_KEY_KP_Add)      { act_zoom_in(NULL, a);  return TRUE; }
+    if (keyval == GDK_KEY_minus || keyval == GDK_KEY_underscore || keyval == GDK_KEY_KP_Subtract) { act_zoom_out(NULL, a); return TRUE; }
+
+    /* Editing the selected task: arrows move/resize in time, PageUp/Down progress. */
     if (a->selected) {
         if (keyval == GDK_KEY_Left  || keyval == GDK_KEY_KP_Left)  { shift ? adjust_duration(a, -1) : nudge_start(a, -1); return TRUE; }
         if (keyval == GDK_KEY_Right || keyval == GDK_KEY_KP_Right) { shift ? adjust_duration(a, +1) : nudge_start(a, +1); return TRUE; }
-        if (keyval == GDK_KEY_plus  || keyval == GDK_KEY_equal || keyval == GDK_KEY_KP_Add)      { adjust_progress(a,  5); return TRUE; }
-        if (keyval == GDK_KEY_minus || keyval == GDK_KEY_underscore || keyval == GDK_KEY_KP_Subtract) { adjust_progress(a, -5); return TRUE; }
+        if (keyval == GDK_KEY_Page_Up   || keyval == GDK_KEY_KP_Page_Up)   { adjust_progress(a,  5); return TRUE; }
+        if (keyval == GDK_KEY_Page_Down || keyval == GDK_KEY_KP_Page_Down) { adjust_progress(a, -5); return TRUE; }
     }
     return FALSE;
 }
@@ -1694,9 +1698,9 @@ static void activate(GtkApplication *gapp, gpointer ud)
     GtkWidget *sep = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sep);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb),
-        tool_button("zoom-out-symbolic", "Zoom out", G_CALLBACK(act_zoom_out), a));
+        tool_button("zoom-out-symbolic", "Zoom out (-)", G_CALLBACK(act_zoom_out), a));
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb),
-        tool_button("zoom-in-symbolic", "Zoom in", G_CALLBACK(act_zoom_in), a));
+        tool_button("zoom-in-symbolic", "Zoom in (+)", G_CALLBACK(act_zoom_in), a));
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb),
         tool_button("go-jump-symbolic", "Scroll to today", G_CALLBACK(act_today), a));
 

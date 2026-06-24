@@ -48,6 +48,8 @@ typedef struct {
     GtkScrolledWindow  *chart_sw;
     GtkWidget          *edit_btn;
     GtkWidget          *del_btn;
+    GtkWidget          *detail_title;
+    GtkWidget          *detail_body;
 
     GPtrArray          *tasks;       /* of Task* */
     int                 next_id;
@@ -116,11 +118,38 @@ static guint32 today_jul(void)
     return g_date_get_julian(&d);
 }
 
+static void fmt_date(const GDate *d, char *buf, gsize n)
+{
+    static const char *M[] = { "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    g_snprintf(buf, n, "%s %d, %d", M[g_date_get_month(d)],
+               g_date_get_day(d), g_date_get_year(d));
+}
+
 static int task_index_by_id(App *a, int id)
 {
     for (guint i = 0; i < a->tasks->len; i++)
         if (((Task *)g_ptr_array_index(a->tasks, i))->id == id) return (int)i;
     return -1;
+}
+
+static Task *task_get(App *a, int id)
+{
+    int i = task_index_by_id(a, id);
+    return i < 0 ? NULL : g_ptr_array_index(a->tasks, i);
+}
+
+/* Can `from_id` reach `target_id` by following dependency edges? Used to keep
+ * the dependency graph acyclic. */
+static gboolean dep_reaches(App *a, int from_id, int target_id)
+{
+    Task *t = task_get(a, from_id);
+    if (!t) return FALSE;
+    for (guint k = 0; k < t->deps->len; k++) {
+        int d = g_array_index(t->deps, int, k);
+        if (d == target_id || dep_reaches(a, d, target_id)) return TRUE;
+    }
+    return FALSE;
 }
 
 static double x_for_jul(App *a, guint32 jul)
@@ -161,6 +190,86 @@ static void update_sensitivity(App *a)
     gtk_widget_set_sensitive(a->del_btn,  a->selected != NULL);
 }
 
+/* Refresh the bottom details panel from the current selection. */
+static void update_details(App *a)
+{
+    if (!a->detail_body) return;
+    Task *t = a->selected;
+
+    if (!t) {
+        gtk_label_set_markup(GTK_LABEL(a->detail_title),
+                             "<span size='large' weight='bold'>No task selected</span>");
+        gtk_label_set_markup(GTK_LABEL(a->detail_body),
+            "<i>Click a bar to see its details. "
+            "Ctrl+click another bar to link it, Ctrl+Shift+click to unlink.</i>");
+        return;
+    }
+
+    GdkRGBA c = t->color;
+    char hex[8];
+    g_snprintf(hex, sizeof hex, "#%02x%02x%02x",
+               (int)(c.red * 255), (int)(c.green * 255), (int)(c.blue * 255));
+    char *nm = g_markup_escape_text(t->name, -1);
+    char *title = g_strdup_printf(
+        "<span foreground='%s'>\xE2\x97\x8F</span> "
+        "<span size='large' weight='bold'>%s</span>", hex, nm);
+    gtk_label_set_markup(GTK_LABEL(a->detail_title), title);
+    g_free(title);
+    g_free(nm);
+
+    GDate end = t->start;
+    g_date_add_days(&end, t->duration - 1);
+    char sbuf[32], ebuf[32];
+    fmt_date(&t->start, sbuf, sizeof sbuf);
+    fmt_date(&end, ebuf, sizeof ebuf);
+
+    GString *s = g_string_new(NULL);
+    if (t->assignee && *t->assignee) {
+        char *as = g_markup_escape_text(t->assignee, -1);
+        g_string_append_printf(s, "<b>Assignee:</b> %s    ", as);
+        g_free(as);
+    }
+    g_string_append_printf(s,
+        "<b>Start:</b> %s    <b>End:</b> %s    <b>Duration:</b> %d d    <b>Progress:</b> %d%%\n",
+        sbuf, ebuf, t->duration, t->progress);
+
+    /* predecessors (this depends on) */
+    g_string_append(s, "<b>Depends on:</b> ");
+    if (t->deps->len == 0) {
+        g_string_append(s, "—");
+    } else {
+        for (guint k = 0; k < t->deps->len; k++) {
+            Task *p = task_get(a, g_array_index(t->deps, int, k));
+            if (!p) continue;
+            char *pn = g_markup_escape_text(p->name, -1);
+            g_string_append_printf(s, "%s%s", k ? ", " : "", pn);
+            g_free(pn);
+        }
+    }
+    /* successors (tasks that depend on this) */
+    GString *succ = g_string_new(NULL);
+    int nsucc = 0;
+    for (guint i = 0; i < a->tasks->len; i++) {
+        Task *o = g_ptr_array_index(a->tasks, i);
+        if (task_has_dep(o, t->id)) {
+            char *on = g_markup_escape_text(o->name, -1);
+            g_string_append_printf(succ, "%s%s", nsucc++ ? ", " : "", on);
+            g_free(on);
+        }
+    }
+    g_string_append_printf(s, "    <b>Blocks:</b> %s", nsucc ? succ->str : "—");
+    g_string_free(succ, TRUE);
+
+    if (t->description && *t->description) {
+        char *de = g_markup_escape_text(t->description, -1);
+        g_string_append_printf(s, "\n<b>Notes:</b> %s", de);
+        g_free(de);
+    }
+
+    gtk_label_set_markup(GTK_LABEL(a->detail_body), s->str);
+    g_string_free(s, TRUE);
+}
+
 /* Recompute geometry, resize canvases and repaint everything. */
 static void refresh_all(App *a)
 {
@@ -183,6 +292,7 @@ static void refresh_all(App *a)
     gtk_widget_queue_draw(a->names_area);
     update_sensitivity(a);
     update_title(a);
+    update_details(a);
 }
 
 static void mark_dirty(App *a)
@@ -1128,14 +1238,6 @@ static Task *hit_test(App *a, double x, double y, int *mode)
     return t;
 }
 
-static void fmt_date(const GDate *d, char *buf, gsize n)
-{
-    static const char *M[] = { "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    g_snprintf(buf, n, "%s %d, %d", M[g_date_get_month(d)],
-               g_date_get_day(d), g_date_get_year(d));
-}
-
 static gboolean on_query_tooltip(GtkWidget *w, int x, int y, gboolean kbd,
                                  GtkTooltip *tip, gpointer ud)
 {
@@ -1172,27 +1274,82 @@ static gboolean on_query_tooltip(GtkWidget *w, int x, int y, gboolean kbd,
     return TRUE;
 }
 
+static void ensure_row_visible(App *a, int row)
+{
+    GtkAdjustment *v = gtk_scrolled_window_get_vadjustment(a->chart_sw);
+    double y = row * ROW_H;
+    double page = gtk_adjustment_get_page_size(v);
+    double val = gtk_adjustment_get_value(v);
+    if (y < val)                 gtk_adjustment_set_value(v, y);
+    else if (y + ROW_H > val + page) gtk_adjustment_set_value(v, y + ROW_H - page);
+}
+
+/* Move the selection up/down the task list (delta = -1 or +1). */
+static void select_relative(App *a, int delta)
+{
+    int n = (int)a->tasks->len;
+    if (n == 0) return;
+    int idx = a->selected ? task_index_by_id(a, a->selected->id) : -1;
+    if (idx < 0) idx = (delta > 0) ? -1 : n;        /* none yet -> first / last */
+    idx = CLAMP(idx + delta, 0, n - 1);
+    a->selected = g_ptr_array_index(a->tasks, idx);
+    update_sensitivity(a);
+    ensure_row_visible(a, idx);
+    gtk_widget_queue_draw(a->chart_area);
+    gtk_widget_queue_draw(a->names_area);
+    update_details(a);
+}
+
 static void on_pressed(GtkGestureClick *g, int n_press, double x, double y, gpointer ud)
 {
-    (void)g;
     App *a = ud;
+    GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
+    GdkModifierType state = ev ? gdk_event_get_modifier_state(ev)
+                               : gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+    gboolean ctrl  = (state & GDK_CONTROL_MASK) != 0;
+    gboolean shift = (state & GDK_SHIFT_MASK) != 0;
+
     int mode;
     Task *t = hit_test(a, x, y, &mode);
     if (!t) {
         int row = (int)(y / ROW_H);
         t = (row >= 0 && row < (int)a->tasks->len) ? g_ptr_array_index(a->tasks, row) : NULL;
     }
+
+    /* Ctrl+click links the selected (predecessor) to the clicked task;
+     * Ctrl+Shift+click unlinks them. Selection follows the clicked task so
+     * a chain A -> B -> C can be built with successive Ctrl+clicks. */
+    if (ctrl && a->selected && t && t != a->selected) {
+        Task *pred = a->selected;
+        if (shift) {
+            task_remove_dep(t, pred->id);
+            task_remove_dep(pred, t->id);
+        } else if (!task_has_dep(t, pred->id) && !dep_reaches(a, pred->id, t->id)) {
+            task_add_dep(t, pred->id);
+        }
+        a->selected = t;
+        mark_dirty(a);
+        refresh_all(a);
+        return;
+    }
+
     a->selected = t;
     update_sensitivity(a);
     gtk_widget_queue_draw(a->chart_area);
     gtk_widget_queue_draw(a->names_area);
+    update_details(a);
     if (n_press == 2 && t) open_editor(a, t);
 }
 
 static void on_drag_begin(GtkGestureDrag *g, double sx, double sy, gpointer ud)
 {
-    (void)g;
     App *a = ud;
+    /* Ctrl(+Shift)+click is reserved for (un)linking dependencies — don't drag
+     * and don't disturb the selected predecessor; on_pressed handles it. */
+    GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
+    GdkModifierType st = ev ? gdk_event_get_modifier_state(ev) : 0;
+    if (st & GDK_CONTROL_MASK) { a->drag_task = NULL; a->drag_mode = 0; return; }
+
     int mode;
     Task *t = hit_test(a, sx, sy, &mode);
     a->drag_task = t;
@@ -1202,6 +1359,7 @@ static void on_drag_begin(GtkGestureDrag *g, double sx, double sy, gpointer ud)
         a->drag_orig_dur   = t->duration;
         a->selected = t;
         update_sensitivity(a);
+        update_details(a);
     }
 }
 
@@ -1225,6 +1383,7 @@ static void on_drag_update(GtkGestureDrag *g, double ox, double oy, gpointer ud)
     }
     gtk_widget_queue_draw(a->chart_area);
     gtk_widget_queue_draw(a->names_area);
+    update_details(a);
 }
 
 static void on_drag_end(GtkGestureDrag *g, double ox, double oy, gpointer ud)
@@ -1256,6 +1415,8 @@ static gboolean on_key(GtkEventControllerKey *c, guint keyval, guint code,
     if (ctrl && (keyval == GDK_KEY_e || keyval == GDK_KEY_E)) { act_export(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Delete || keyval == GDK_KEY_BackSpace) { act_delete(NULL, a); return TRUE; }
     if (keyval == GDK_KEY_Insert) { act_add(NULL, a); return TRUE; }
+    if (keyval == GDK_KEY_Up   || keyval == GDK_KEY_KP_Up)   { select_relative(a, -1); return TRUE; }
+    if (keyval == GDK_KEY_Down || keyval == GDK_KEY_KP_Down) { select_relative(a, +1); return TRUE; }
     return FALSE;
 }
 
@@ -1400,7 +1561,42 @@ static void activate(GtkApplication *gapp, gpointer ud)
     gtk_widget_set_vexpand(chart_sw, TRUE);
     gtk_widget_set_hexpand(ruler_sw, TRUE);
     gtk_widget_set_vexpand(names_sw, TRUE);
-    gtk_window_set_child(GTK_WINDOW(win), grid);
+
+    /* details panel along the bottom */
+    a->detail_title = gtk_label_new(NULL);
+    gtk_widget_set_halign(a->detail_title, GTK_ALIGN_START);
+    gtk_label_set_xalign(GTK_LABEL(a->detail_title), 0.0);
+
+    a->detail_body = gtk_label_new(NULL);
+    gtk_widget_set_halign(a->detail_body, GTK_ALIGN_START);
+    gtk_widget_set_valign(a->detail_body, GTK_ALIGN_START);
+    gtk_label_set_xalign(GTK_LABEL(a->detail_body), 0.0);
+    gtk_label_set_yalign(GTK_LABEL(a->detail_body), 0.0);
+    gtk_label_set_wrap(GTK_LABEL(a->detail_body), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(a->detail_body), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(a->detail_body), TRUE);
+
+    GtkWidget *body_sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(body_sw),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(body_sw), a->detail_body);
+    gtk_widget_set_vexpand(body_sw, TRUE);
+
+    GtkWidget *details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_margin_start(details, 12);
+    gtk_widget_set_margin_end(details, 12);
+    gtk_widget_set_margin_top(details, 8);
+    gtk_widget_set_margin_bottom(details, 8);
+    gtk_widget_set_size_request(details, -1, 116);
+    gtk_box_append(GTK_BOX(details), a->detail_title);
+    gtk_box_append(GTK_BOX(details), body_sw);
+
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(grid, TRUE);
+    gtk_box_append(GTK_BOX(vbox), grid);
+    gtk_box_append(GTK_BOX(vbox), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    gtk_box_append(GTK_BOX(vbox), details);
+    gtk_window_set_child(GTK_WINDOW(win), vbox);
 
     /* gestures on the chart */
     GtkGesture *click = gtk_gesture_click_new();
@@ -1417,6 +1613,7 @@ static void activate(GtkApplication *gapp, gpointer ud)
     g_signal_connect(a->chart_area, "query-tooltip", G_CALLBACK(on_query_tooltip), a);
 
     GtkEventController *keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key), a);
     gtk_widget_add_controller(win, keys);
 
